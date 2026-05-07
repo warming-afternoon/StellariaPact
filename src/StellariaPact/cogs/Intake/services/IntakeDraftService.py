@@ -106,7 +106,7 @@ class IntakeDraftService:
                         executors=[x.model_dump() for x in targets],
                         is_special=dto.is_special,
                         status=intake_status(targets),
-                        required_votes=20,
+                        required_votes=2,
                     )
                     created = await uow.intake.create_intake(new_intake)
                     await check_capacity(uow, created)
