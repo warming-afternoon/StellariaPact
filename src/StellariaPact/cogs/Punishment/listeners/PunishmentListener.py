@@ -63,6 +63,8 @@ class PunishmentListener(commands.Cog):
                     # 过期记录顺手清空，避免后续处罚误继承历史时间戳
                     activity.mute_end_time = None
                     uow.session.add(activity)
+            # 显式提交，避免依赖上下文管理器的自动提交语义
+            await uow.commit()
 
         count = sum(len(users) for users in self.active_mutes.values())
         logger.info(f"Punishment: 成功加载 {count} 条有效禁言记录。")
