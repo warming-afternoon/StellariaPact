@@ -1,5 +1,6 @@
 import logging
-from typing import Optional
+from datetime import datetime
+from typing import Optional, Sequence
 
 from sqlalchemy import update
 from sqlmodel import select
@@ -107,6 +108,17 @@ class ConfirmationSessionRepository:
         )
         result = await self.session.exec(statement)  # type: ignore[arg-type]
         return result.rowcount or 0
+
+    async def get_expired_pending_objection_support(
+        self, cutoff: datetime
+    ) -> Sequence[ConfirmationSession]:
+        """获取超过截止时间仍在征集附议的异议会话。"""
+        statement = select(ConfirmationSession).where(
+            ConfirmationSession.context == "objection_support",  # type: ignore[arg-type]
+            ConfirmationSession.status == ConfirmationStatus.PENDING,  # type: ignore[arg-type]
+            ConfirmationSession.created_at <= cutoff,  # type: ignore[arg-type]
+        )
+        return (await self.session.exec(statement)).all()
 
     async def lock_pending_rediscuss_session(self, session_id: int) -> ConfirmationSession | None:
         """先取得写锁，再读取同一重新讨论请求，串行处理多个面板的答复。"""
