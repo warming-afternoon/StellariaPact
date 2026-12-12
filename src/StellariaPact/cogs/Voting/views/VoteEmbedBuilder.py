@@ -75,9 +75,12 @@ class VoteEmbedBuilder:
         max_chars: int = 5500,
     ) -> list[discord.Embed]:
         """按字段数与字符预算分页构建结算公告，避免超过 Discord 上限。"""
+        if not settlement.options:
+            return []
         pages: list[discord.Embed] = []
         embed = VoteEmbedBuilder._build_settlement_page()
-        used_chars = len(embed.description or "")
+        # 预算里预留标题与页脚，避免刚好卡在 6000 字符上限
+        used_chars = len(embed.description or "") + len(embed.title or "") + 60
         for option in settlement.options:
             passed = option.approve_votes > option.reject_votes
             name = f"异议 {option.choice_index}: {'成立' if passed else '不成立'}"
@@ -92,13 +95,16 @@ class VoteEmbedBuilder:
             ):
                 pages.append(embed)
                 embed = VoteEmbedBuilder._build_settlement_page()
-                used_chars = len(embed.description or "")
+                used_chars = len(embed.description or "") + len(embed.title or "") + 60
             embed.add_field(name=name, value=value, inline=False)
             used_chars += field_size
         pages.append(embed)
         total = len(pages)
         for index, page in enumerate(pages, start=1):
-            page.set_footer(text=f"请提案委跟进异议结果 · 第 {index}/{total} 页")
+            if total > 1:
+                page.set_footer(text=f"请提案委跟进异议结果 · 第 {index}/{total} 页")
+            else:
+                page.set_footer(text="请提案委跟进异议结果")
         return pages
 
     @staticmethod

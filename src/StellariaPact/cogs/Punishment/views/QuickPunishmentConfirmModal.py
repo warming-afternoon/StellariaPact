@@ -78,7 +78,11 @@ class QuickPunishmentConfirmModal(discord.ui.Modal):
                 omitted.append(record)
         lines.extend(kept)
         if omitted:
-            counted = sum(1 for record in omitted if record.counts_toward_cumulative)
+            counted = sum(
+                1
+                for record in omitted
+                if record.counts_toward_cumulative and record.lifted_at is None
+            )
             lines.append(
                 f"…（已省略较早的 {len(omitted)} 条记录，其中含 {counted} 条 🔸 有效计次）"
             )
