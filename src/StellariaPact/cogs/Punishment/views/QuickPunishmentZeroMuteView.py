@@ -16,13 +16,37 @@ class QuickPunishmentZeroMuteView(discord.ui.View):
         super().__init__(timeout=120)
         self.cog = cog
         self.qo = qo
+        self._handled = False
+
+    def _mark_handled(self) -> bool:
+        """标记本次确认已处理，重复点击时返回 False。"""
+        if self._handled:
+            return False
+        self._handled = True
+        for child in self.children:
+            if isinstance(child, discord.ui.Button):
+                child.disabled = True
+        self.stop()
+        return True
 
     @discord.ui.button(label="确认不禁言", style=discord.ButtonStyle.danger)
     async def confirm(self, interaction: discord.Interaction, button: discord.ui.Button):
         """确认后执行不禁言的累计处罚。"""
+        if not self._mark_handled():
+            if not interaction.response.is_done():
+                await interaction.response.send_message(
+                    "该确认已处理，请勿重复点击。", ephemeral=True
+                )
+            return
         await self.cog.execute_quick_punishment(interaction, self.qo)
 
     @discord.ui.button(label="取消", style=discord.ButtonStyle.secondary)
     async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
         """取消本次处罚，不写任何记录。"""
+        if not self._mark_handled():
+            if not interaction.response.is_done():
+                await interaction.response.send_message(
+                    "该确认已处理，请勿重复点击。", ephemeral=True
+                )
+            return
         await interaction.response.edit_message(content="已取消本次处罚。", view=None)

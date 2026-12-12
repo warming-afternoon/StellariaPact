@@ -105,7 +105,7 @@ async def test_modal_rejects_invalid_duration():
 
 
 @pytest.mark.asyncio
-async def test_zero_mute_view_confirms_or_cancels():
+async def test_zero_mute_view_confirms_once():
     cog = MagicMock()
     cog.execute_quick_punishment = AsyncMock()
     qo = SubmitQuickPunishmentQo(
@@ -120,6 +120,35 @@ async def test_zero_mute_view_confirms_or_cancels():
     await view.confirm.callback(confirm_interaction)
     cog.execute_quick_punishment.assert_awaited_once_with(confirm_interaction, qo)
 
+    # 重复点击确认应被拦截，不能重复计次
+    await view.confirm.callback(build_interaction())
+    cog.execute_quick_punishment.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_zero_mute_view_cancels():
+    cog = MagicMock()
+    cog.execute_quick_punishment = AsyncMock()
+    qo = SubmitQuickPunishmentQo(
+        message=MagicMock(),
+        target_user=MagicMock(),
+        cumulative=True,
+        custom_mute_minutes=0,
+    )
+    view = QuickPunishmentZeroMuteView(cog, qo)
+
     cancel_interaction = SimpleNamespace(response=SimpleNamespace(edit_message=AsyncMock()))
     await view.cancel.callback(cancel_interaction)
     assert "已取消" in cancel_interaction.response.edit_message.await_args.kwargs["content"]
+    cog.execute_quick_punishment.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_modal_rejects_excessive_minutes():
+    """超大禁言分钟数应在弹窗层被拦截。"""
+    modal, cog = build_modal()
+    modal.duration._value = "999999999999"
+    interaction = build_interaction()
+    await modal.on_submit(interaction)
+    cog.execute_quick_punishment.assert_not_awaited()
+    assert "不能超过" in interaction.response.send_message.await_args.args[0]

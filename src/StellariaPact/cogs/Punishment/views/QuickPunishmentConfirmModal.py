@@ -5,7 +5,7 @@ import discord
 from StellariaPact.cogs.Punishment.dto import PunishmentTierDto, ThreadPunishmentHistoryDto
 from StellariaPact.cogs.Punishment.views.PunishmentHistoryModal import PunishmentHistoryModal
 
-from ..constants import OFF_TOPIC_REASON, chinese_number
+from ..constants import MAX_CUSTOM_MUTE_MINUTES, OFF_TOPIC_REASON, chinese_number
 from ..qo import SubmitQuickPunishmentQo
 from .QuickPunishmentZeroMuteView import QuickPunishmentZeroMuteView
 
@@ -60,15 +60,29 @@ class QuickPunishmentConfirmModal(discord.ui.Modal):
             f"共 {history.total} 条处罚记录。",
             f"本次为**{tier.label}**。",
         ]
-        if history.records:
-            lines.append("")
-            lines.append("以下按时间从新到旧列出全部记录（🔸 计次、⚪ 计次已解除）：")
-            for index, record in enumerate(history.records, start=1):
-                lines.append(PunishmentHistoryModal.format_record(index, record))
-        summary = "\n".join(lines)
-        if len(summary) > 3500:
-            summary = summary[:3400] + "\n…（记录过多，后面的明细已省略）"
-        return summary
+        if not history.records:
+            return "\n".join(lines)
+        lines.append("")
+        lines.append("以下按时间从新到旧列出全部记录（🔸 计次、⚪ 计次已解除）：")
+        # 按完整条目累加，避免把链接或单条记录从中间截断
+        budget = 3500 - 80
+        current_length = len("\n".join(lines))
+        kept: list[str] = []
+        omitted = []
+        for index, record in enumerate(history.records, start=1):
+            entry = PunishmentHistoryModal.format_record(index, record)
+            if not omitted and current_length + 1 + len(entry) <= budget:
+                kept.append(entry)
+                current_length += 1 + len(entry)
+            else:
+                omitted.append(record)
+        lines.extend(kept)
+        if omitted:
+            counted = sum(1 for record in omitted if record.counts_toward_cumulative)
+            lines.append(
+                f"…（已省略较早的 {len(omitted)} 条记录，其中含 {counted} 条 🔸 有效计次）"
+            )
+        return "\n".join(lines)[:3500]
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         """解析人工输入，累计处罚改 0 分钟时再确认一次。"""
@@ -85,6 +99,13 @@ class QuickPunishmentConfirmModal(discord.ui.Modal):
                 return
             if minutes < 0:
                 await interaction.response.send_message("禁言时长不能是负数。", ephemeral=True)
+                return
+            if minutes > MAX_CUSTOM_MUTE_MINUTES:
+                await interaction.response.send_message(
+                    f"禁言时长不能超过 {MAX_CUSTOM_MUTE_MINUTES} 分钟（365 天），"
+                    "长期禁言请填「永久」。",
+                    ephemeral=True,
+                )
                 return
         qo = SubmitQuickPunishmentQo(
             message=self.message,

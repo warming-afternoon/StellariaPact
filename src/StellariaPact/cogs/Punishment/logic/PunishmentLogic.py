@@ -10,6 +10,7 @@ from StellariaPact.share.enums import LogOperationType, PunishmentType
 
 from ..constants import (
     CUMULATIVE_TIER_MINUTES,
+    MAX_CUSTOM_MUTE_MINUTES,
     OFF_TOPIC_REASON,
     PERMANENT_THREAD_MUTE,
     chinese_number,
@@ -127,6 +128,14 @@ class PunishmentLogic:
                     counts_toward_cumulative = quick_mode == "cumulative"
                     now = datetime.now(timezone.utc)
                     if quick_mode == "cumulative":
+                        # 自定义分钟数做上下限校验，避免 timedelta 溢出
+                        if qo.custom_mute_minutes is not None and not (
+                            0 <= qo.custom_mute_minutes <= MAX_CUSTOM_MUTE_MINUTES
+                        ):
+                            raise BusinessRuleError(
+                                f"禁言时长需在 0 到 {MAX_CUSTOM_MUTE_MINUTES} 分钟之间，"
+                                "长期禁言请使用永久。"
+                            )
                         tier = self.describe_cumulative_tier(count)
                         # 人工覆盖优先：永久、指定分钟数、留空按档位
                         if qo.custom_permanent_mute:
@@ -159,9 +168,11 @@ class PunishmentLogic:
                     )
                     if existing is not None:
                         voting_allowed = existing.validation != 0
-                        # 自定义 0 分钟不禁言时，仍保留此前更长的禁言
-                        if existing.mute_end_time is not None and (
-                            mute_end_time is None or existing.mute_end_time > mute_end_time
+                        # 只继承仍然有效的更长禁言，过期时间戳不再写回
+                        if (
+                            existing.mute_end_time is not None
+                            and existing.mute_end_time > now
+                            and (mute_end_time is None or existing.mute_end_time > mute_end_time)
                         ):
                             mute_end_time = existing.mute_end_time
 
