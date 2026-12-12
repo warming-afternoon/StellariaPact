@@ -367,6 +367,12 @@ class InnerEventListener(commands.Cog):
                             session_dto = ConfirmationSessionDto.model_validate(session)
                             await uow.commit()
                 except IntegrityError:
+                    # 仅唯一索引冲突会走到这里，按占用处理
+                    logger.warning(
+                        "异议附议会话唯一索引冲突 thread=%s message=%s",
+                        thread_id,
+                        message_id,
+                    )
                     busy = True
 
                 if busy:

@@ -149,7 +149,8 @@ class PunishmentCog(
                     menu.name,
                 )
             else:
-                self._registered_ctx_menus.append(menu)
+                if menu not in self._registered_ctx_menus:
+                    self._registered_ctx_menus.append(menu)
 
     async def cog_unload(self) -> None:
         """移除本模块实际注册成功的右键菜单。"""
