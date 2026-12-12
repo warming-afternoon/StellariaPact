@@ -9,6 +9,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from StellariaPact.cogs.Voting.views.VoteEmbedBuilder import VoteEmbedBuilder
 from StellariaPact.cogs.Voting.VotingLogic import VotingLogic
+from StellariaPact.dto.vote_session import ObjectionSettlementDto, OptionResult
 from StellariaPact.models.UserVote import UserVote
 from StellariaPact.models.VoteOption import VoteOption
 from StellariaPact.models.VoteSession import VoteSession
@@ -172,5 +173,33 @@ async def test_settlement_embed_reports_verdict_and_footer():
     assert embed.title == "⏰ 异议投票已自动结算"
     assert "成立" in embed.fields[0].name
     assert "赞成 2" in embed.fields[0].value
-    assert embed.footer.text == "请提案委跟进异议结果"
+    assert embed.footer.text.startswith("请提案委跟进异议结果")
     await engine.dispose()
+
+
+def test_settlement_embeds_paginate_over_twenty_options():
+    """单帖超过 20 条异议时结算公告应分页，不丢任何一条。"""
+    options = [
+        OptionResult(
+            option_id=index,
+            creator_id=1,
+            choice_index=index,
+            choice_text=f"异议 {index}",
+            approve_votes=1,
+            reject_votes=0,
+            total_votes=1,
+            is_active=False,
+        )
+        for index in range(1, 31)
+    ]
+    settlement = ObjectionSettlementDto(
+        guild_id=1,
+        thread_id=2,
+        settled_at=datetime.now(timezone.utc),
+        options=options,
+    )
+    pages = VoteEmbedBuilder.build_objection_settlement_embeds(settlement)
+    assert len(pages) >= 2
+    assert sum(len(page.fields) for page in pages) == 30
+    assert all(len(page.fields) <= 20 for page in pages)
+    assert pages[0].footer.text.endswith("第 1/%d 页" % len(pages))
