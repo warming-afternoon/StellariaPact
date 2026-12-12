@@ -22,7 +22,7 @@ from StellariaPact.qo.vote_session import AdjustVoteTimeQo
 from StellariaPact.repository.VoteSessionRepository import VoteSessionRepository
 from StellariaPact.share import BusinessRuleError, StellariaPactBot, TimeUtils, UnitOfWork
 from StellariaPact.share.auth import RoleGuard
-from StellariaPact.share.enums import VoteDuration
+from StellariaPact.share.enums import ObjectionResolutionType, VoteDuration
 
 logger = logging.getLogger(__name__)
 
@@ -468,6 +468,15 @@ class VotingLogic:
             # 更新会话状态为已结束
             vote_session_model.status = 0
             await uow.flush()
+
+            # 会话结束时同步关闭仍进行中的异议，避免遗留僵尸选项
+            if vote_session_model.id is not None:
+                await uow.vote_option.close_active_options(
+                    [vote_session_model.id],
+                    option_type=1,
+                    resolution_type=ObjectionResolutionType.NORMAL,
+                    resolution_description="所属投票会话已结束",
+                )
 
             # 获取选项以构建 DTO
             vote_options = None
