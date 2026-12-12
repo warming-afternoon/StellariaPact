@@ -760,8 +760,13 @@ class VoteEmbedBuilder:
                 inline=False,
             )
 
-        # 依次显示每个选项内容
-        for opt in options:
+        # 每个选项最多占 4 个字段，按 25 字段上限动态截断，避免私密面板 50035
+        fields_per_option = (
+            4 if realtime_flag and not (ui_style == 2 and option_type == 0) else 1
+        )
+        max_options = max(1, (24 - len(embed.fields)) // fields_per_option)
+        visible_options = options[:max_options]
+        for opt in visible_options:
             if realtime_flag and ui_style == 2 and option_type == 0:
                 # 简洁样式：支持人数显示在标题中
                 embed.add_field(
@@ -799,6 +804,14 @@ class VoteEmbedBuilder:
                         value=str(opt.total_votes),
                         inline=True,
                     )
+
+        remaining = len(options) - len(visible_options)
+        if remaining > 0:
+            embed.add_field(
+                name=f"另有 {remaining} 条未显示",
+                value="面板字段有限，请在「规则管理」中分页查看完整列表。",
+                inline=False,
+            )
 
         return embed
 

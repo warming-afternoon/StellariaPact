@@ -48,3 +48,13 @@ def test_vote_panel_caps_objection_fields():
     objection_embed = next(embed for embed in embeds if embed.title == "异议投票")
     assert len(objection_embed.fields) <= 25
     assert objection_embed.fields[-1].name == "另有 10 条异议未显示"
+
+
+def test_paginated_manage_embed_caps_fields():
+    """私密分页面板也不能超过 Embed 字段上限。"""
+    options = build_details(30).objection_options
+    embed = VoteEmbedBuilder.build_paginated_manage_embed(
+        "https://discord.com/channels/1/2", 1, options, True
+    )
+    assert len(embed.fields) <= 25
+    assert any("另有" in field.name for field in embed.fields)
