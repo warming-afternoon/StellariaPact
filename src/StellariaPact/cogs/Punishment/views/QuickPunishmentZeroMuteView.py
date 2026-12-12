@@ -34,6 +34,11 @@ class QuickPunishmentZeroMuteView(discord.ui.View):
                     "该确认已处理，请勿重复点击。", ephemeral=True
                 )
             return
+        # 单次编辑同时完成 ACK 与移除按钮，避免二次点击无人应答
+        await interaction.response.edit_message(
+            content="已确认，正在执行不禁言累计处罚…", view=None
+        )
+        self.stop()
         await self.cog.execute_quick_punishment(interaction, self.qo)
 
     @discord.ui.button(label="取消", style=discord.ButtonStyle.secondary)

@@ -118,6 +118,9 @@ async def test_zero_mute_view_confirms_once():
 
     confirm_interaction = build_interaction()
     await view.confirm.callback(confirm_interaction)
+    # 先编辑原消息移除按钮，再执行处罚
+    confirm_interaction.response.edit_message.assert_awaited_once()
+    assert confirm_interaction.response.edit_message.await_args.kwargs["view"] is None
     cog.execute_quick_punishment.assert_awaited_once_with(confirm_interaction, qo)
 
     # 重复点击确认应被拦截，不能重复计次

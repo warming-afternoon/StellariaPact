@@ -858,7 +858,11 @@ class InnerEventListener(commands.Cog):
                 0,
                 ui_style=vote_details.ui_style,
                 user_votes=user_votes,
-                user_has_builder_role=has_builder_role
+                user_has_builder_role=has_builder_role,
+                jump_url=jump_url,
+                realtime_flag=vote_details.realtime_flag,
+                max_choices_per_user=vote_details.max_choices_per_user,
+                description=vote_details.description,
             )
             embed = VoteEmbedBuilder.build_paginated_manage_embed(
                 jump_url,
@@ -868,6 +872,8 @@ class InnerEventListener(commands.Cog):
                 ui_style=vote_details.ui_style,
                 max_choices_per_user=vote_details.max_choices_per_user,
                 description=vote_details.description,
+                page=0,
+                items_per_page=view.items_per_page,
             )
             await DiscordUtils.send_private_panel(self.bot, interaction, embed=embed, view=view)
 
@@ -882,7 +888,11 @@ class InnerEventListener(commands.Cog):
                 message_id,
                 objection_options,
                 1,
-                user_has_builder_role=has_builder_role
+                user_has_builder_role=has_builder_role,
+                jump_url=jump_url,
+                realtime_flag=vote_details.realtime_flag,
+                max_choices_per_user=vote_details.max_choices_per_user,
+                description=vote_details.description,
             )
             embed = VoteEmbedBuilder.build_paginated_manage_embed(
                 jump_url,
@@ -891,6 +901,8 @@ class InnerEventListener(commands.Cog):
                 vote_details.realtime_flag,
                 max_choices_per_user=vote_details.max_choices_per_user,
                 description=vote_details.description,
+                page=0,
+                items_per_page=view.items_per_page,
             )
             await DiscordUtils.send_private_panel(self.bot, interaction, embed=embed, view=view)
 
@@ -1076,7 +1088,11 @@ class InnerEventListener(commands.Cog):
             page=page,
             ui_style=vote_details.ui_style,
             user_votes=user_votes,
-            user_has_builder_role=view.user_has_builder_role
+            user_has_builder_role=view.user_has_builder_role,
+            jump_url=view.jump_url,
+            realtime_flag=view.realtime_flag,
+            max_choices_per_user=view.max_choices_per_user,
+            description=view.description,
         )
         if hasattr(view, "message"):
             refreshed_view.message = view.message
@@ -1133,6 +1149,8 @@ class InnerEventListener(commands.Cog):
                 ui_style=vote_details.ui_style,
                 max_choices_per_user=vote_details.max_choices_per_user,
                 description=vote_details.description,
+                page=view.page if view is not None else 0,
+                items_per_page=view.items_per_page if view is not None else None,
             )
 
             if view is not None:

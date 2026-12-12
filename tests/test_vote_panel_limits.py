@@ -58,3 +58,31 @@ def test_paginated_manage_embed_caps_fields():
     )
     assert len(embed.fields) <= 25
     assert any("另有" in field.name for field in embed.fields)
+
+
+def test_paginated_manage_embed_inactive_options_respect_limit():
+    """realtime=False 但含已结束选项时，每条仍占 4 字段，不能溢出。"""
+    options = build_details(10).objection_options
+    for index, option in enumerate(options):
+        option.is_active = index >= 3
+    embed = VoteEmbedBuilder.build_paginated_manage_embed(
+        "https://discord.com/channels/1/2", 1, options, False
+    )
+    assert len(embed.fields) <= 25
+
+
+def test_paginated_manage_embed_slices_by_page():
+    """传入 items_per_page 时只渲染当前页，并在页脚显示页码。"""
+    options = build_details(10).objection_options
+    embed = VoteEmbedBuilder.build_paginated_manage_embed(
+        "https://discord.com/channels/1/2",
+        1,
+        options,
+        False,
+        page=1,
+        items_per_page=4,
+    )
+    names = [field.name for field in embed.fields]
+    assert any("异议 5" in name for name in names)
+    assert not any("异议 1" in name for name in names)
+    assert embed.footer.text == "第 2/3 页 · 共 10 条"
