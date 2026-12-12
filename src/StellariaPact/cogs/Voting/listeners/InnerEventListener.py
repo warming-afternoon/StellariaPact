@@ -5,6 +5,7 @@ from typing import Literal
 
 import discord
 from discord.ext import commands
+from sqlalchemy.exc import IntegrityError
 
 from StellariaPact.cogs.Voting.qo import DeleteVoteQo
 from StellariaPact.cogs.Voting.views import (
@@ -334,47 +335,86 @@ class InnerEventListener(commands.Cog):
                     )
                     return
 
-                # 同一面板只保留一条待附议异议，过期记录先作废再放行
-                async with UnitOfWork(self.bot.db_handler) as uow:
-                    pending = await uow.confirmation_session.get_pending_objection_support_session(
-                        message_id
-                    )
-                    if pending is not None:
-                        expired = (
-                            datetime.now(timezone.utc) - pending.created_at
-                        ) > timedelta(days=3)
-                        if not expired:
-                            await interaction.followup.send(
-                                "❌ 本帖已有一条异议正在征集附议，暂时不能创建新的异议。\n"
-                                "请先凑齐 3 人支持或撤销异议。",
-                                ephemeral=True,
+                # 同一面板只保留一条待附议异议：查重、过期作废、创建放在同一事务
+                expired_dto = None
+                try:
+                    async with UnitOfWork(self.bot.db_handler) as uow:
+                        pending = (
+                            await uow.confirmation_session.get_pending_objection_support_session(
+                                message_id
                             )
-                            return
-                        pending.status = ConfirmationStatus.CANCELED
-                        uow.session.add(pending)
+                        )
+                        if pending is not None:
+                            expired = (
+                                datetime.now(timezone.utc) - pending.created_at
+                            ) > timedelta(days=3)
+                            if not expired:
+                                await interaction.followup.send(
+                                    "❌ 本帖已有一条异议正在征集附议，暂时不能创建新的异议。\n"
+                                    "请先凑齐 3 人支持或撤销异议。",
+                                    ephemeral=True,
+                                )
+                                return
+                            pending.status = ConfirmationStatus.CANCELED
+                            uow.session.add(pending)
+                            await uow.flush()
+                            expired_dto = ConfirmationSessionDto.model_validate(pending)
+                        session = await uow.confirmation_session.create_objection_support_session(
+                            target_message_id=message_id,
+                            creator_id=creator_id,
+                            reason=text,
+                        )
+                        session_dto = ConfirmationSessionDto.model_validate(session)
                         await uow.commit()
-
-                async with UnitOfWork(self.bot.db_handler) as uow:
-                    # 写入 ConfirmationSession
-                    session = await uow.confirmation_session.create_objection_support_session(
-                        target_message_id=message_id,
-                        creator_id=creator_id,
-                        reason=text
+                except IntegrityError:
+                    await interaction.followup.send(
+                        "❌ 本帖已有一条异议正在征集附议，暂时不能创建新的异议。\n"
+                        "请先凑齐 3 人支持或撤销异议。",
+                        ephemeral=True,
                     )
+                    return
 
-                    # 转换为 DTO
-                    session_dto = ConfirmationSessionDto.model_validate(session)
-                    embed = VoteEmbedBuilder.build_objection_support_embed(session_dto)
-                    view = ObjectionSupportView(self.bot)
+                # 过期作废的旧面板同步禁用按钮，避免继续误点
+                if expired_dto is not None and expired_dto.message_id:
+                    try:
+                        old_message = await interaction.channel.fetch_message(
+                            expired_dto.message_id
+                        )
+                        await self.bot.api_scheduler.submit(
+                            old_message.edit(
+                                embed=VoteEmbedBuilder.build_objection_support_embed(expired_dto),
+                                view=None,
+                            ),
+                            priority=2,
+                        )
+                    except Exception:
+                        logger.warning(
+                            "作废旧附议面板失败 message_id=%s", expired_dto.message_id
+                        )
 
-                    # 发送面板
+                embed = VoteEmbedBuilder.build_objection_support_embed(session_dto)
+                view = ObjectionSupportView(self.bot)
+                try:
                     support_msg = await interaction.followup.send(
                         embed=embed,
                         view=view,
                         wait=True
                     )
+                except Exception:
+                    # 面板发送失败时作废刚创建的会话，避免占住唯一索引
+                    async with UnitOfWork(self.bot.db_handler) as uow:
+                        created = await uow.confirmation_session.get_confirmation_session_by_id(
+                            session_dto.id
+                        )
+                        if created is not None:
+                            await uow.confirmation_session.cancel_objection_support(created)
+                            await uow.commit()
+                    raise
 
-                    session.message_id = support_msg.id
+                async with UnitOfWork(self.bot.db_handler) as uow:
+                    await uow.confirmation_session.update_confirmation_session_message_id(
+                        session_dto.id, support_msg.id
+                    )
                     await uow.commit()
 
                 await interaction.followup.send(
@@ -633,8 +673,9 @@ class InnerEventListener(commands.Cog):
             if not isinstance(thread, discord.Thread):
                 logger.warning("找不到异议结算所属帖子 thread=%s", settlement.thread_id)
                 return
-            embed = VoteEmbedBuilder.build_objection_settlement_embed(settlement)
-            await self.bot.api_scheduler.submit(thread.send(embed=embed), priority=4)
+            # 单条 Embed 字段有限，按页逐条发送，避免整批公告丢失
+            for embed in VoteEmbedBuilder.build_objection_settlement_embeds(settlement):
+                await self.bot.api_scheduler.submit(thread.send(embed=embed), priority=4)
         except Exception:
             logger.exception("发送异议结算公告失败 thread=%s", settlement.thread_id)
 

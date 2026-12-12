@@ -56,11 +56,9 @@ class VoteEmbedBuilder:
         return "\n".join(lines)
 
     @staticmethod
-    def build_objection_settlement_embed(
-        settlement: ObjectionSettlementDto,
-    ) -> discord.Embed:
-        """构建异议满 12 小时自动结算的公告。"""
-        embed = discord.Embed(
+    def _build_settlement_page() -> discord.Embed:
+        """构造结算公告的单页骨架。"""
+        return discord.Embed(
             title="⏰ 异议投票已自动结算",
             description=(
                 f"以下异议已满 {VoteDuration.OBJECTION_DEFAULT} 小时，"
@@ -68,19 +66,47 @@ class VoteEmbedBuilder:
             ),
             color=discord.Color.orange(),
         )
+
+    @staticmethod
+    def build_objection_settlement_embeds(
+        settlement: ObjectionSettlementDto,
+        *,
+        max_fields: int = 20,
+        max_chars: int = 5500,
+    ) -> list[discord.Embed]:
+        """按字段数与字符预算分页构建结算公告，避免超过 Discord 上限。"""
+        pages: list[discord.Embed] = []
+        embed = VoteEmbedBuilder._build_settlement_page()
+        used_chars = len(embed.description or "")
         for option in settlement.options:
             passed = option.approve_votes > option.reject_votes
-            embed.add_field(
-                name=f"异议 {option.choice_index}: {'成立' if passed else '不成立'}",
-                value=(
-                    f"{discord.utils.escape_markdown(option.choice_text)[:300]}\n"
-                    f"✅ 赞成 {option.approve_votes} | ❌ 反对 {option.reject_votes}"
-                    f" | 总票数 {option.total_votes}"
-                )[:1024],
-                inline=False,
-            )
-        embed.set_footer(text="请提案委跟进异议结果")
-        return embed
+            name = f"异议 {option.choice_index}: {'成立' if passed else '不成立'}"
+            value = (
+                f"{discord.utils.escape_markdown(option.choice_text)[:300]}\n"
+                f"✅ 赞成 {option.approve_votes} | ❌ 反对 {option.reject_votes}"
+                f" | 总票数 {option.total_votes}"
+            )[:1024]
+            field_size = len(name) + len(value)
+            if embed.fields and (
+                len(embed.fields) >= max_fields or used_chars + field_size > max_chars
+            ):
+                pages.append(embed)
+                embed = VoteEmbedBuilder._build_settlement_page()
+                used_chars = len(embed.description or "")
+            embed.add_field(name=name, value=value, inline=False)
+            used_chars += field_size
+        pages.append(embed)
+        total = len(pages)
+        for index, page in enumerate(pages, start=1):
+            page.set_footer(text=f"请提案委跟进异议结果 · 第 {index}/{total} 页")
+        return pages
+
+    @staticmethod
+    def build_objection_settlement_embed(
+        settlement: ObjectionSettlementDto,
+    ) -> discord.Embed:
+        """兼容旧调用：返回分页后的第一页。"""
+        return VoteEmbedBuilder.build_objection_settlement_embeds(settlement)[0]
 
     @staticmethod
     def create_confirmation_embed(title: str, description: str) -> discord.Embed:
