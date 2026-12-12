@@ -203,3 +203,16 @@ def test_settlement_embeds_paginate_over_twenty_options():
     assert sum(len(page.fields) for page in pages) == 30
     assert all(len(page.fields) <= 20 for page in pages)
     assert pages[0].footer.text.endswith("第 1/%d 页" % len(pages))
+
+
+def test_empty_settlement_does_not_raise():
+    """没有异议时不应生成空公告页，旧接口也不能抛 IndexError。"""
+    settlement = ObjectionSettlementDto(
+        guild_id=1,
+        thread_id=2,
+        settled_at=datetime.now(timezone.utc),
+        options=[],
+    )
+    assert VoteEmbedBuilder.build_objection_settlement_embeds(settlement) == []
+    embed = VoteEmbedBuilder.build_objection_settlement_embed(settlement)
+    assert embed.fields == []
