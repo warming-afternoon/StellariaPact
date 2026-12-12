@@ -59,6 +59,10 @@ class PunishmentListener(commands.Cog):
                     if activity.context_thread_id not in self.active_mutes:
                         self.active_mutes[activity.context_thread_id] = {}
                     self.active_mutes[activity.context_thread_id][activity.user_id] = mute_end
+                else:
+                    # 过期记录顺手清空，避免后续处罚误继承历史时间戳
+                    activity.mute_end_time = None
+                    uow.session.add(activity)
 
         count = sum(len(users) for users in self.active_mutes.values())
         logger.info(f"Punishment: 成功加载 {count} 条有效禁言记录。")
