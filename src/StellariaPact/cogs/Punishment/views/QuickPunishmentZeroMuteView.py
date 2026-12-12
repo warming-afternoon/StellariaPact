@@ -23,10 +23,6 @@ class QuickPunishmentZeroMuteView(discord.ui.View):
         if self._handled:
             return False
         self._handled = True
-        for child in self.children:
-            if isinstance(child, discord.ui.Button):
-                child.disabled = True
-        self.stop()
         return True
 
     @discord.ui.button(label="确认不禁言", style=discord.ButtonStyle.danger)
