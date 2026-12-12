@@ -148,9 +148,16 @@ class DiscordUtils:
         except Exception as e:
             # 处理其他可能的异常
             logger.error(f"发送私密面板时发生未知错误: {e}", exc_info=True)
-            if not interaction.response.is_done():
+            if interaction.response.is_done():
                 await bot.api_scheduler.submit(
                     interaction.followup.send("发送管理面板时出错，请重试。", ephemeral=True),
+                    priority=1,
+                )
+            else:
+                await bot.api_scheduler.submit(
+                    interaction.response.send_message(
+                        "发送管理面板时出错，请重试。", ephemeral=True
+                    ),
                     priority=1,
                 )
 

@@ -5,6 +5,7 @@ from functools import partial
 import discord
 
 from StellariaPact.cogs.Voting.views import DeleteOptionModal
+from StellariaPact.cogs.Voting.views.VoteEmbedBuilder import VoteEmbedBuilder
 from StellariaPact.dto.vote_session import OptionResult
 from StellariaPact.share import StellariaPactBot, safeDefer
 
@@ -32,6 +33,10 @@ class PaginatedManageView(discord.ui.View):
         ui_style: int = 1,
         user_votes: dict | None = None,
         user_has_builder_role: bool = False,
+        jump_url: str = "",
+        realtime_flag: bool = False,
+        max_choices_per_user: int = 999999,
+        description: str | None = None,
     ):
         super().__init__(timeout=900)  # 15分钟超时
         self.bot = bot
@@ -44,6 +49,10 @@ class PaginatedManageView(discord.ui.View):
         self.ui_style = ui_style
         self.user_votes = user_votes or {}
         self.user_has_builder_role = user_has_builder_role
+        self.jump_url = jump_url
+        self.realtime_flag = realtime_flag
+        self.max_choices_per_user = max_choices_per_user
+        self.description = description
 
         # 简洁样式(仅普通投票)使用每页8项（每行2个，共4行）
         # 默认样式使用每页4项（每行1个，共4行）
@@ -215,11 +224,25 @@ class PaginatedManageView(discord.ui.View):
             except Exception as e:
                 logger.error(f"删除超时的分页管理面板时出错: {e}")
 
+    def build_embed(self) -> discord.Embed:
+        """按当前页重建 Embed，翻页时与按钮同步。"""
+        return VoteEmbedBuilder.build_paginated_manage_embed(
+            self.jump_url,
+            self.option_type,
+            self.options,
+            self.realtime_flag,
+            ui_style=self.ui_style,
+            max_choices_per_user=self.max_choices_per_user,
+            description=self.description,
+            page=self.page,
+            items_per_page=self.items_per_page,
+        )
+
     async def _change_page(self, interaction: discord.Interaction, new_page: int):
         """切换页面"""
         self.page = new_page
         self._build_ui()
-        await interaction.response.edit_message(view=self)
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
     async def _cast_vote(
         self,

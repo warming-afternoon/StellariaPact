@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -737,6 +738,8 @@ class VoteEmbedBuilder:
         ui_style: int = 1,
         max_choices_per_user: int = 999999,
         description: str | None = None,
+        page: int = 0,
+        items_per_page: int | None = None,
     ) -> discord.Embed:
         """
         构建分页管理视图的 Embed。
@@ -760,13 +763,28 @@ class VoteEmbedBuilder:
                 inline=False,
             )
 
-        # 每个选项最多占 4 个字段，按 25 字段上限动态截断，避免私密面板 50035
-        fields_per_option = (
-            4 if realtime_flag and not (ui_style == 2 and option_type == 0) else 1
-        )
-        max_options = max(1, (24 - len(embed.fields)) // fields_per_option)
-        visible_options = options[:max_options]
-        for opt in visible_options:
+        # 传入每页条数时按页切片，翻页时内容与按钮同步
+        if items_per_page is not None:
+            start = page * items_per_page
+            visible_options = options[start : start + items_per_page]
+        else:
+            visible_options = options
+        # 每个选项最多占 4 个字段（含已结束选项），按 24 字段预算逐项累加
+        for index, opt in enumerate(visible_options):
+            extra_fields = (
+                4
+                if (realtime_flag or not opt.is_active)
+                and not (ui_style == 2 and option_type == 0)
+                else 1
+            )
+            if len(embed.fields) + extra_fields > 24:
+                remaining = len(visible_options) - index
+                embed.add_field(
+                    name=f"另有 {remaining} 条未显示",
+                    value="面板字段有限，请翻页查看。",
+                    inline=False,
+                )
+                break
             if realtime_flag and ui_style == 2 and option_type == 0:
                 # 简洁样式：支持人数显示在标题中
                 embed.add_field(
@@ -805,13 +823,9 @@ class VoteEmbedBuilder:
                         inline=True,
                     )
 
-        remaining = len(options) - len(visible_options)
-        if remaining > 0:
-            embed.add_field(
-                name=f"另有 {remaining} 条未显示",
-                value="面板字段有限，请在「规则管理」中分页查看完整列表。",
-                inline=False,
-            )
+        if items_per_page is not None:
+            total_pages = max(1, math.ceil(len(options) / items_per_page))
+            embed.set_footer(text=f"第 {page + 1}/{total_pages} 页 · 共 {len(options)} 条")
 
         return embed
 
