@@ -1141,6 +1141,13 @@ class PunishmentCog(
             logger.error(f"处理处罚模态框时发生错误: {e}", exc_info=True)
             await interaction.followup.send("处理请求时发生错误，请联系技术人员。", ephemeral=True)
 
+    async def _reply_ephemeral(self, interaction: discord.Interaction, content: str) -> None:
+        """交互已响应时改用 followup，避免 InteractionResponded。"""
+        if interaction.response.is_done() is True:
+            await interaction.followup.send(content, ephemeral=True)
+        else:
+            await interaction.response.send_message(content, ephemeral=True)
+
     async def execute_quick_punishment(
         self,
         interaction: discord.Interaction,
@@ -1150,10 +1157,10 @@ class PunishmentCog(
         # 消息菜单和确认表单共用独立输入参数，后续流程保持一致。
         message, target_user = qo.message, qo.target_user
         if not RoleGuard.hasRoles(interaction, "councilModerator", "stewards"):
-            await interaction.response.send_message("你没有执行处罚的权限。", ephemeral=True)
+            await self._reply_ephemeral(interaction, "你没有执行处罚的权限。")
             return
         if interaction.channel_id != message.channel.id:
-            await interaction.response.send_message("处罚表单与原消息帖子不一致。", ephemeral=True)
+            await self._reply_ephemeral(interaction, "处罚表单与原消息帖子不一致。")
             return
         if not await self._validate_context(interaction, target_user):
             return
@@ -1458,33 +1465,15 @@ class PunishmentCog(
     ) -> bool:
         """验证命令是否在正确的上下文中使用"""
         if not isinstance(interaction.channel, discord.Thread):
-            await self.bot.api_scheduler.submit(
-                interaction.response.send_message(
-                    "此命令只能在提案帖子内使用。",
-                    ephemeral=True,
-                ),
-                1,
-            )
+            await self._reply_ephemeral(interaction, "此命令只能在提案帖子内使用。")
             return False
 
         if target_user.bot:
-            await self.bot.api_scheduler.submit(
-                interaction.response.send_message(
-                    "不能对机器人执行此操作。",
-                    ephemeral=True,
-                ),
-                1,
-            )
+            await self._reply_ephemeral(interaction, "不能对机器人执行此操作。")
             return False
 
         if interaction.user.id == target_user.id:
-            await self.bot.api_scheduler.submit(
-                interaction.response.send_message(
-                    "不能对自己执行此操作。",
-                    ephemeral=True,
-                ),
-                1,
-            )
+            await self._reply_ephemeral(interaction, "不能对自己执行此操作。")
             return False
 
         return True
