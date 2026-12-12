@@ -326,3 +326,48 @@ async def test_history_query_count_does_not_grow_with_record_count(logic):
 )
 def test_reason_uses_actual_chinese_ordinal(number, expected):
     assert chinese_number(number) == expected
+
+
+@pytest.mark.asyncio
+async def test_zero_minute_ignores_expired_history_mute(logic):
+    """0 分钟累计处罚不应继承已过期的历史禁言。"""
+    async with logic.bot.db_handler.get_session() as session:
+        session.add(
+            UserActivity(
+                user_id=20,
+                context_thread_id=10,
+                validation=1,
+                mute_end_time=datetime.now(timezone.utc) - timedelta(hours=1),
+            )
+        )
+        await session.commit()
+
+    result = await apply(logic, custom_mute_minutes=0)
+    assert result.mute_end_time is None
+
+    async with logic.bot.db_handler.get_session() as session:
+        activity = (
+            await session.exec(select(UserActivity).where(UserActivity.user_id == 20))
+        ).one()
+        assert activity.mute_end_time is None
+        record = (
+            await session.exec(
+                select(PunishmentRecord).where(
+                    PunishmentRecord.id == result.punishment_record_id
+                )
+            )
+        ).one()
+        assert record.mute_end_time is None
+
+    # 未过期的历史禁言仍然保留
+    future = datetime.now(timezone.utc) + timedelta(hours=2)
+    async with logic.bot.db_handler.get_session() as session:
+        activity = (
+            await session.exec(select(UserActivity).where(UserActivity.user_id == 20))
+        ).one()
+        activity.mute_end_time = future
+        session.add(activity)
+        await session.commit()
+
+    kept = await apply(logic, custom_mute_minutes=0)
+    assert kept.mute_end_time == future
