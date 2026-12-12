@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -8,6 +9,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from StellariaPact.cogs.Voting.VotingLogic import VotingLogic
 from StellariaPact.models.ConfirmationSession import ConfirmationSession
+from StellariaPact.repository.ConfirmationSessionRepository import ConfirmationSessionRepository
 
 
 @pytest.mark.asyncio
@@ -98,3 +100,36 @@ async def test_supporter_withdraw_keeps_session_pending():
     assert completed is False
     assert dto.status == 0
     assert dto.confirmed_parties == {"发起人": 7}
+
+
+@pytest.mark.asyncio
+async def test_migrate_pending_objection_support_target():
+    """重建面板补发后，待附议会话应迁移到新面板消息。"""
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as connection:
+        await connection.run_sync(SQLModel.metadata.create_all)
+
+    async with AsyncSession(engine) as session:
+        record = ConfirmationSession(
+            context="objection_support",
+            target_id=100,
+            message_id=200,
+            status=0,
+            required_roles=[],
+            confirmed_parties={"发起人": 7},
+            reason="测试异议",
+        )
+        session.add(record)
+        await session.flush()
+        session_id = record.id
+        await session.commit()
+
+        moved = await ConfirmationSessionRepository(
+            session
+        ).migrate_pending_objection_support_target(100, 300)
+        await session.commit()
+        assert moved == 1
+
+        refreshed = await session.get(ConfirmationSession, session_id)
+        assert refreshed is not None
+        assert refreshed.target_id == 300
