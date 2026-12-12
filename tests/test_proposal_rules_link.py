@@ -131,9 +131,9 @@ class ProposalRulesLinkFlowTests(unittest.IsolatedAsyncioTestCase):
         async with AsyncSession(self.engine) as session:
             proposal = (await session.exec(select(Proposal))).one()
             intake = (await session.exec(select(ProposalIntake))).one_or_none()
-            self.assertNotIn("[🏛️｜提案区议事规则](", proposal.content)
+            self.assertNotIn("🏛️｜[提案区议事规则](", proposal.content)
             if intake:
-                self.assertNotIn("[🏛️｜提案区议事规则](", intake.reason)
+                self.assertNotIn("🏛️｜[提案区议事规则](", intake.reason)
 
     async def create_discussion(self, *, legacy=False, long=False, is_special=False):
         intake_id = await self.seed_intake(

@@ -141,36 +141,28 @@ class ModerationLogic:
                 else []
             )
 
-        payload: dict = {"resolution_type": int(resolution_type)}
+        payload: dict = {
+            "resolution_type": int(resolution_type),
+            # 无条件记录发起时的状态，供确认完成时做并发过时校验
+            "proposal_status": int(current_status),
+        }
         if majority_objections:
             if any(not option.creator_id for option in majority_objections):
                 raise ValueError("有赞成票居多的异议缺少发起人记录，无法发起重新讨论确认。")
-            payload.update(
-                proposal_status=int(current_status),
-                objection_consents={
-                    str(option.option_id): option.model_dump(
-                        include={"creator_id", "choice_text"}
-                    )
-                    for option in majority_objections
-                },
-            )
+            payload["objection_consents"] = {
+                str(option.option_id): option.model_dump(
+                    include={"creator_id", "choice_text"}
+                )
+                for option in majority_objections
+            }
 
         # 发起通用确认流程
-        all_statuses = [
-            ProposalStatus.DISCUSSION,
-            ProposalStatus.EXECUTING,
-            ProposalStatus.FROZEN,
-            ProposalStatus.ABANDONED,
-            ProposalStatus.REJECTED,
-            ProposalStatus.FINISHED,
-            ProposalStatus.UNDER_OBJECTION,
-        ]
         return await self._initiate_proposal_confirmation(
             channel_id=channel_id,
             guild_id=guild_id,
             user_id=user_id,
             user_role_ids=user_role_ids,
-            expected_status=[current_status] if majority_objections else all_statuses,
+            expected_status=[current_status],
             context="proposal_rediscuss",
             error_message="提案当前状态异常，无法重新讨论。",
             integrity_error_message="操作失败：此提案的确认流程刚刚已被另一位管理员发起。",
