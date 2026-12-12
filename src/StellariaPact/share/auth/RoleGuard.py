@@ -45,7 +45,12 @@ class RoleGuard:
             if not role_id:
                 # 键存在但值为空，表示该身份组未启用，静默跳过
                 continue
-            required_role_ids.add(int(role_id))
+            try:
+                required_role_ids.add(int(role_id))
+            except (TypeError, ValueError):
+                logger.warning(
+                    "权限检查失败：身份组键 '%s' 的值 %r 不是有效 ID", key, role_id
+                )
 
         # 检查用户身份组和所需身份组是否有交集
         return bool(user_role_ids.intersection(required_role_ids))
