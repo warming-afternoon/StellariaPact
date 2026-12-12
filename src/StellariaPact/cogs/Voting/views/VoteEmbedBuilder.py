@@ -563,12 +563,21 @@ class VoteEmbedBuilder:
                 title="异议投票",
                 color=discord.Color.orange(),
             )
-            for opt in objection_options:
+            # Embed 字段上限 25，超出时截断并提示，避免刷新面板整条失败
+            visible_options = objection_options[:20]
+            for opt in visible_options:
                 objection_embed.add_field(
                     name=VoteEmbedBuilder._objection_field_name(opt),
                     value=VoteEmbedBuilder._objection_field_value(
                         opt, vote_details.realtime_flag
                     ),
+                    inline=False,
+                )
+            remaining = len(objection_options) - len(visible_options)
+            if remaining > 0:
+                objection_embed.add_field(
+                    name=f"另有 {remaining} 条异议未显示",
+                    value="面板字段有限，仅展示前 20 条；完整票数见帖内结算公告。",
                     inline=False,
                 )
             embeds.append(objection_embed)
@@ -698,12 +707,21 @@ class VoteEmbedBuilder:
                 title="异议投票",
                 color=discord.Color.orange(),
             )
-            for opt in objection_options:
+            # Embed 字段上限 25，超出时截断并提示，避免刷新面板整条失败
+            visible_options = objection_options[:20]
+            for opt in visible_options:
                 objection_embed.add_field(
                     name=VoteEmbedBuilder._objection_field_name(opt),
                     value=VoteEmbedBuilder._objection_field_value(
                         opt, vote_details.realtime_flag
                     ),
+                    inline=False,
+                )
+            remaining = len(objection_options) - len(visible_options)
+            if remaining > 0:
+                objection_embed.add_field(
+                    name=f"另有 {remaining} 条异议未显示",
+                    value="面板字段有限，仅展示前 20 条；完整票数见帖内结算公告。",
                     inline=False,
                 )
             embeds.append(objection_embed)
