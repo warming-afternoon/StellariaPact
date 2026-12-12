@@ -284,6 +284,8 @@ async def test_evidence_forward_failure_keeps_publicity_and_reports_warning(unce
     assert public_message.jump_url in publicity_field.value
     response = interaction.followup.send.await_args.args[0]
     assert "处罚已生效，正式公示已发送" in response
+    # 转发失败或结果不确定时必须保留源消息
+    target_message.delete.assert_not_awaited()
     expected = (
         "证据消息转发结果未确认，请先检查公示区，缺失时人工补发"
         if uncertain

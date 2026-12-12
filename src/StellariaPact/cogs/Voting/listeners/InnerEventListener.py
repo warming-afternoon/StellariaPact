@@ -337,6 +337,7 @@ class InnerEventListener(commands.Cog):
 
                 # 同一面板只保留一条待附议异议：查重、过期作废、创建放在同一事务
                 expired_dto = None
+                busy = False
                 try:
                     async with UnitOfWork(self.bot.db_handler) as uow:
                         pending = (
@@ -349,24 +350,26 @@ class InnerEventListener(commands.Cog):
                                 datetime.now(timezone.utc) - pending.created_at
                             ) > timedelta(days=3)
                             if not expired:
-                                await interaction.followup.send(
-                                    "❌ 本帖已有一条异议正在征集附议，暂时不能创建新的异议。\n"
-                                    "请先凑齐 3 人支持或撤销异议。",
-                                    ephemeral=True,
+                                busy = True
+                            else:
+                                pending.status = ConfirmationStatus.CANCELED
+                                uow.session.add(pending)
+                                await uow.flush()
+                                expired_dto = ConfirmationSessionDto.model_validate(pending)
+                        if not busy:
+                            session = (
+                                await uow.confirmation_session.create_objection_support_session(
+                                    target_message_id=message_id,
+                                    creator_id=creator_id,
+                                    reason=text,
                                 )
-                                return
-                            pending.status = ConfirmationStatus.CANCELED
-                            uow.session.add(pending)
-                            await uow.flush()
-                            expired_dto = ConfirmationSessionDto.model_validate(pending)
-                        session = await uow.confirmation_session.create_objection_support_session(
-                            target_message_id=message_id,
-                            creator_id=creator_id,
-                            reason=text,
-                        )
-                        session_dto = ConfirmationSessionDto.model_validate(session)
-                        await uow.commit()
+                            )
+                            session_dto = ConfirmationSessionDto.model_validate(session)
+                            await uow.commit()
                 except IntegrityError:
+                    busy = True
+
+                if busy:
                     await interaction.followup.send(
                         "❌ 本帖已有一条异议正在征集附议，暂时不能创建新的异议。\n"
                         "请先凑齐 3 人支持或撤销异议。",

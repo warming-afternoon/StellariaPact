@@ -193,9 +193,11 @@ async def test_quick_punishment_publicity_thread_lifecycle(
         cog.logic.save_publicity_panel.assert_any_await(SavePunishmentPanelQo(7, 10, 99, 200))
         if failure == "forward":
             assert "选中消息转发失败，请人工补发" in response
+            message.delete.assert_not_awaited()
             assert "完成双区公示" not in response
         elif failure == "uncertain":
             assert "转发结果未确认，请先检查公示区" in response
+            message.delete.assert_not_awaited()
             assert "完成双区公示" not in response
         elif failure == "source":
             assert "原帖公示发送失败，请人工补发" in response

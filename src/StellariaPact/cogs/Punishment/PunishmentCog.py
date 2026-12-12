@@ -1119,7 +1119,9 @@ class PunishmentCog(
             if source_delete_failed:
                 warnings.append("原消息删除失败，请手动删除")
             if evidence_forward_uncertain:
-                warnings.append("证据消息转发结果未确认，请先检查公示区，缺失时人工补发")
+                warnings.append(
+                    "证据消息转发结果未确认，请先检查公示区，缺失时人工补发（已保留原消息）"
+                )
             elif evidence_forward_failed:
                 warnings.append("选中消息转发失败，已保留原消息，请人工补发")
             if not location_saved:

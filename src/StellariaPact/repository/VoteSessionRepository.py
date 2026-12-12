@@ -156,7 +156,10 @@ class VoteSessionRepository:
             return primary
         statement = (
             select(VoteSession)
-            .where(VoteSession.context_thread_id == thread_id)  # type: ignore[arg-type]
+            .where(
+                VoteSession.context_thread_id == thread_id,  # type: ignore[arg-type]
+                VoteSession.session_type == 1,  # type: ignore[arg-type]
+            )
             .order_by(VoteSession.status.desc(), VoteSession.id.desc())  # type: ignore
             .limit(1)
         )
