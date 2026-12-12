@@ -73,6 +73,12 @@ class ConfirmationSessionRepository:
         result = await self.session.exec(statement)
         return result.one_or_none()
 
+    async def get_confirmation_session_by_id(
+        self, session_id: int
+    ) -> Optional[ConfirmationSession]:
+        """按主键获取确认会话。"""
+        return await self.session.get(ConfirmationSession, session_id)
+
     async def get_pending_objection_support_session(
         self, target_message_id: int
     ) -> Optional[ConfirmationSession]:
@@ -85,6 +91,22 @@ class ConfirmationSessionRepository:
             ConfirmationSession.status == ConfirmationStatus.PENDING,  # type: ignore[arg-type]
         )
         return (await self.session.exec(statement)).one_or_none()
+
+    async def migrate_pending_objection_support_target(
+        self, old_target_id: int, new_target_id: int
+    ) -> int:
+        """把待附议会话从旧面板消息迁移到新面板消息。"""
+        statement = (
+            update(ConfirmationSession)
+            .where(
+                ConfirmationSession.context == "objection_support",  # type: ignore[arg-type]
+                ConfirmationSession.target_id == old_target_id,  # type: ignore[arg-type]
+                ConfirmationSession.status == ConfirmationStatus.PENDING,  # type: ignore[arg-type]
+            )
+            .values(target_id=new_target_id)
+        )
+        result = await self.session.exec(statement)  # type: ignore[arg-type]
+        return result.rowcount or 0
 
     async def lock_pending_rediscuss_session(self, session_id: int) -> ConfirmationSession | None:
         """先取得写锁，再读取同一重新讨论请求，串行处理多个面板的答复。"""

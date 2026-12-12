@@ -103,13 +103,18 @@ class ModerationEventListener(commands.Cog):
                 return
             async with self._starter_vote_lock:
                 async with UnitOfWork(self.bot.db_handler) as uow:
-                    existing = await uow.vote_session.get_vote_session_by_context_message_id(
+                    existing = await uow.vote_session.get_primary_session_by_thread_id(
                         thread_id
                     )
                     if existing:
                         # 已有会话时只在显式要求修复时重绘，不重复创建
-                        if force:
-                            await self._repair_starter_panel(proposal, thread)
+                        if force and existing.id and existing.context_message_id:
+                            await self._repair_starter_panel(
+                                proposal,
+                                thread,
+                                existing.id,
+                                existing.context_message_id,
+                            )
                         return
 
                 await self._create_in_thread_vote(
@@ -125,15 +130,14 @@ class ModerationEventListener(commands.Cog):
         except Exception:
             logger.exception("为提案 %s 创建首楼投票失败", proposal.id)
 
-    async def _repair_starter_panel(self, proposal: ProposalDto, thread: discord.Thread):
+    async def _repair_starter_panel(
+        self,
+        proposal: ProposalDto,
+        thread: discord.Thread,
+        session_id: int,
+        message_id: int,
+    ):
         """重绘现有投票面板，原消息不可用时补发一条并回写消息 ID。"""
-        async with UnitOfWork(self.bot.db_handler) as uow:
-            session = await uow.vote_session.get_vote_session_by_context_message_id(thread.id)
-            if not session or not session.id or not session.context_message_id:
-                return
-            session_id = session.id
-            message_id = session.context_message_id
-
         details = await self.logic.get_vote_details(message_id)
         topic = StringUtils.clean_title(thread.name)
         embeds = VoteEmbedBuilder.create_vote_panel_embed_v2(topic=topic, vote_details=details)
@@ -142,13 +146,18 @@ class ModerationEventListener(commands.Cog):
             message = await thread.fetch_message(message_id)
             await self.bot.api_scheduler.submit(message.edit(embeds=embeds, view=view), priority=2)
         except discord.NotFound:
-            # 原面板已被删除时补发一条，并把会话指到新消息
+            # 原面板已被删除时补发一条，并把会话与待附议异议一起指向新消息
             new_message = await self.bot.api_scheduler.submit(
                 thread.send(embeds=embeds, view=view), priority=2
             )
             async with UnitOfWork(self.bot.db_handler) as uow:
                 await uow.vote_session.update_vote_session_message_id(session_id, new_message.id)
+                await uow.confirmation_session.migrate_pending_objection_support_target(
+                    message_id, new_message.id
+                )
                 await uow.commit()
+            refreshed = await self.logic.get_vote_details(new_message.id)
+            self.bot.dispatch("vote_details_updated", refreshed)
             logger.info("提案 %s 的投票面板已补发 message_id=%s", proposal.id, new_message.id)
 
     @commands.Cog.listener()

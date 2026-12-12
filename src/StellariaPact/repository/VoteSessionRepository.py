@@ -145,6 +145,23 @@ class VoteSessionRepository:
         statement = select(VoteSession).where(VoteSession.status == 1)
         return (await self.session.exec(statement)).all()
 
+    async def get_primary_session_by_thread_id(self, thread_id: int) -> Optional[VoteSession]:
+        """按帖子取主投票会话，优先首楼面板，找不到时取最新一条。"""
+        primary = (
+            await self.session.exec(
+                select(VoteSession).where(VoteSession.context_message_id == thread_id)
+            )
+        ).first()
+        if primary is not None:
+            return primary
+        statement = (
+            select(VoteSession)
+            .where(VoteSession.context_thread_id == thread_id)  # type: ignore[arg-type]
+            .order_by(VoteSession.status.desc(), VoteSession.id.desc())  # type: ignore
+            .limit(1)
+        )
+        return (await self.session.exec(statement)).first()
+
     async def create_vote_session(self, qo: CreateVoteSessionQo) -> VoteSessionDto:
         """
         在指定的上下文中创建一个新的投票会话
