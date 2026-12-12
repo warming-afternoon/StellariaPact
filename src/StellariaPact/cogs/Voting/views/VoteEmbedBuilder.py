@@ -111,8 +111,13 @@ class VoteEmbedBuilder:
     def build_objection_settlement_embed(
         settlement: ObjectionSettlementDto,
     ) -> discord.Embed:
-        """兼容旧调用：返回分页后的第一页。"""
-        return VoteEmbedBuilder.build_objection_settlement_embeds(settlement)[0]
+        """兼容旧调用：返回分页后的第一页，空列表时返回无字段公告。"""
+        pages = VoteEmbedBuilder.build_objection_settlement_embeds(settlement)
+        if pages:
+            return pages[0]
+        embed = VoteEmbedBuilder._build_settlement_page()
+        embed.set_footer(text="请提案委跟进异议结果")
+        return embed
 
     @staticmethod
     def create_confirmation_embed(title: str, description: str) -> discord.Embed:
