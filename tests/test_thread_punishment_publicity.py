@@ -287,7 +287,7 @@ async def test_evidence_forward_failure_keeps_publicity_and_reports_warning(unce
     expected = (
         "证据消息转发结果未确认，请先检查公示区，缺失时人工补发"
         if uncertain
-        else "选中消息转发失败，请人工补发"
+        else "选中消息转发失败，已保留原消息，请人工补发"
     )
     assert expected in response
 

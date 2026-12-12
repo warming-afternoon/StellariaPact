@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import discord
 from discord import app_commands
-from discord.app_commands.errors import CommandLimitReached
+from discord.app_commands.errors import CommandAlreadyRegistered, CommandLimitReached
 from discord.ext import commands
 
 from StellariaPact.cogs.StructuredSpeech.StructuredSpeechMessageTargetResolver import (
@@ -121,6 +121,8 @@ class PunishmentCog(
             callback=self.query_global_proposal_punishment_user,
             type=discord.AppCommandType.user,
         )
+        # 记录实际注册成功的菜单，卸载时严格对称移除
+        self._registered_ctx_menus: list[app_commands.ContextMenu] = []
 
     def cog_load(self) -> None:
         """注册处罚右键菜单，并隔离菜单超限导致的加载失败。"""
@@ -136,32 +138,28 @@ class PunishmentCog(
         # self.bot.tree.add_command(self.manage_punishment_ctx)
 
     def _add_ctx_menus_safe(self, *menus: app_commands.ContextMenu) -> None:
-        """逐个注册右键菜单；命中 CommandLimitReached 时记录并跳过。"""
+        """逐个注册右键菜单；命中上限或重复注册时记录并跳过。"""
         # 逐项注册，避免单个菜单超限影响其余命令加载。
         for menu in menus:
             try:
                 self.bot.tree.add_command(menu)
-            except CommandLimitReached:
+            except (CommandLimitReached, CommandAlreadyRegistered):
                 logger.warning(
-                    "右键菜单 %s 因超出 Discord 全局上限（5 个/类型）未注册，已跳过",
+                    "右键菜单 %s 未注册（超出全局上限或已存在），已跳过",
                     menu.name,
                 )
+            else:
+                self._registered_ctx_menus.append(menu)
 
     async def cog_unload(self) -> None:
-        """移除本模块注册的右键菜单。"""
-        # 未成功注册的菜单无需额外清理。
-        for menu in (
-            self.kick_proposal_ctx,
-            self.remove_punishment_ctx,
-            self.query_punishment_ctx,
-            self.query_global_proposal_punishment_ctx,
-            self.quick_punish_off_topic_ctx,
-            self.quick_punish_cumulative_ctx,
-        ):
+        """移除本模块实际注册成功的右键菜单。"""
+        # 只清理注册成功的菜单，保证与 cog_load 对称。
+        for menu in self._registered_ctx_menus:
             try:
                 self.bot.tree.remove_command(menu.name, type=menu.type)
             except Exception:
                 logger.debug("卸载右键菜单 %s 失败（可能未注册）", menu.name)
+        self._registered_ctx_menus.clear()
         # self.bot.tree.remove_command(
         #     self.manage_punishment_ctx.name,
         #     type=self.manage_punishment_ctx.type,
@@ -1061,9 +1059,13 @@ class PunishmentCog(
                         evidence_forward_uncertain,
                     )
 
-            # 证据转发完成后再删除源消息，避免 fail_if_not_exists 导致转发失败
+            # 证据转发完成后再删除源消息，转发失败时保留原消息以便补发
             source_delete_failed = False
-            if qo.target_message is not None and qo.delete_source_message:
+            if (
+                qo.target_message is not None
+                and qo.delete_source_message
+                and not evidence_forward_failed
+            ):
                 try:
                     await self.bot.api_scheduler.submit(qo.target_message.delete(), priority=5)
                 except discord.NotFound:
@@ -1119,7 +1121,7 @@ class PunishmentCog(
             if evidence_forward_uncertain:
                 warnings.append("证据消息转发结果未确认，请先检查公示区，缺失时人工补发")
             elif evidence_forward_failed:
-                warnings.append("选中消息转发失败，请人工补发")
+                warnings.append("选中消息转发失败，已保留原消息，请人工补发")
             if not location_saved:
                 warnings.append("历史记录未能保存正式公示链接")
             if not source_sent:
@@ -1272,9 +1274,9 @@ class PunishmentCog(
                 else "选中消息转发失败，请人工补发"
             )
 
-        # 证据转发完成后再删除源消息，避免 fail_if_not_exists 导致转发失败
+        # 证据转发完成后再删除源消息，转发异常时保留原消息以便补发
         source_delete_failed = False
-        if qo.delete_source_message:
+        if qo.delete_source_message and evidence_warning is None:
             try:
                 await self.bot.api_scheduler.submit(message.delete(), priority=5)
             except discord.NotFound:
@@ -1324,9 +1326,9 @@ class PunishmentCog(
             logger.exception("快速处罚正式公示已发送，但原帖公示发送失败。")
             warnings.append("原帖公示发送失败，请人工补发")
 
-        # 证据转发异常时提示管理员核查，避免误报材料已完整发布。
+        # 证据转发异常时提示管理员核查，并说明原消息已保留
         if evidence_warning is not None:
-            warnings.append(evidence_warning)
+            warnings.append(f"{evidence_warning}（已保留原消息）")
         if warnings:
             await interaction.followup.send(
                 f"{summary}；正式公示已发送；{'；'.join(warnings)}。",

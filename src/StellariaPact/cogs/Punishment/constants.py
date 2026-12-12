@@ -5,6 +5,8 @@ PERMANENT_THREAD_MUTE = datetime.max.replace(tzinfo=timezone.utc)
 OFF_TOPIC_REASON = "请不要歪楼滑坡"
 # 累计处罚前三次的默认禁言分钟数，第四次起按永久处理
 CUMULATIVE_TIER_MINUTES = {1: 5, 2: 10, 3: 30}
+# 自定义禁言分钟数上限（365 天），避免 timedelta 溢出
+MAX_CUSTOM_MUTE_MINUTES = 525600
 
 
 def chinese_number(number: int, *, leading: bool = True) -> str:
