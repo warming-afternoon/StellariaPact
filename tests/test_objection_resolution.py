@@ -200,9 +200,11 @@ class ObjectionResolutionTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIsNotNone(result)
         self.assertEqual(
-            result.session_dto.payload,  # type: ignore[union-attr]
-            {"resolution_type": int(ObjectionResolutionType.NORMAL)},
+            result.session_dto.payload["resolution_type"],  # type: ignore[union-attr]
+            int(ObjectionResolutionType.NORMAL),
         )
+        # 默认路径也要记录发起时的提案状态，供确认完成时做过时校验
+        self.assertIn("proposal_status", result.session_dto.payload)  # type: ignore[union-attr]
 
     async def test_majority_objections_require_each_authors_consent(self) -> None:
         proposal_id, vote_session_id, option_ids = await self._seed_proposal(objection_count=3)
