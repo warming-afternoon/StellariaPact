@@ -470,12 +470,17 @@ class VotingLogic:
             await uow.flush()
 
             # 会话结束时同步关闭仍进行中的异议，避免遗留僵尸选项
+            expired_panels = {}
             if vote_session_model.id is not None:
-                await uow.vote_option.close_active_options(
+                closed_options = await uow.vote_option.close_active_options(
                     [vote_session_model.id],
                     option_type=1,
                     resolution_type=ObjectionResolutionType.NORMAL,
                     resolution_description="所属投票会话已结束",
+                )
+                expired_panels = await uow.confirmation_session.invalidate_rediscuss_consents(
+                    {vote_session_model.context_thread_id},
+                    ended_option_ids={opt.id for opt in closed_options if opt.id is not None},
                 )
 
             # 获取选项以构建 DTO
@@ -483,7 +488,11 @@ class VotingLogic:
             if vote_session_model.id:
                 vote_options = await uow.vote_option.get_vote_options(vote_session_model.id)
 
-            return uow.vote_session.get_vote_details_dto(vote_session_model, vote_options)
+            details = uow.vote_session.get_vote_details_dto(vote_session_model, vote_options)
+
+        if expired_panels:
+            self.bot.dispatch("rediscuss_consents_invalidated", expired_panels)
+        return details
 
     async def settle_expired_objections(self) -> list[ObjectionSettlementDto]:
         """关闭满 12 小时的异议选项，并在提交后刷新相关面板。"""
@@ -505,6 +514,10 @@ class VotingLogic:
             )
             closed_options = await uow.vote_option.close_expired_objections(
                 options, resolution_description="满 12 小时自动结算"
+            )
+            expired_panels = await uow.confirmation_session.invalidate_rediscuss_consents(
+                {session.context_thread_id for session in sessions},
+                ended_option_ids={opt.id for opt in closed_options if opt.id is not None},
             )
             # 事务内转成纯 DTO，避免提交后访问游离的 ORM 对象
             session_by_id = {session.id: session for session in sessions}
@@ -543,6 +556,8 @@ class VotingLogic:
                     context_message_ids.add(session.context_message_id)
             await uow.commit()
         # 提交后再刷新面板，避免把 Discord 调用包进数据库事务
+        if expired_panels:
+            self.bot.dispatch("rediscuss_consents_invalidated", expired_panels)
         for message_id in context_message_ids:
             try:
                 details = await self.get_vote_details(message_id)
@@ -574,6 +589,11 @@ class VotingLogic:
 
             # 逻辑删除指定选项
             await uow.vote_option.delete_option(option_id)
+            expired_panels = {}
+            if option.option_type == 1:
+                expired_panels = await uow.confirmation_session.invalidate_rediscuss_consents(
+                    {vote_session.context_thread_id}, ended_option_ids={option_id}
+                )
 
             # 过滤掉被删除的选项（data_status == 0）
             remaining_options = [opt for opt in all_options if opt.data_status == 1]
@@ -590,8 +610,9 @@ class VotingLogic:
             )
             await uow.commit()
 
-            # 返回最新的 DTO
-            return vote_details_dto
+        if expired_panels:
+            self.bot.dispatch("rediscuss_consents_invalidated", expired_panels)
+        return vote_details_dto
 
     async def get_vote_details_by_any_message_id(self, message_id: int) -> Optional[VoteDetailDto]:
         """

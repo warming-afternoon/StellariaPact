@@ -7,6 +7,7 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from StellariaPact.models.ConfirmationSession import ConfirmationSession
+from StellariaPact.models.Proposal import Proposal
 from StellariaPact.qo.confirmation_session import CreateConfirmationSessionQo
 from StellariaPact.share.enums.ConfirmationStatus import ConfirmationStatus
 
@@ -119,6 +120,55 @@ class ConfirmationSessionRepository:
             ConfirmationSession.created_at <= cutoff,  # type: ignore[arg-type]
         )
         return (await self.session.exec(statement)).all()
+
+    async def invalidate_rediscuss_consents(
+        self,
+        thread_ids: set[int],
+        *,
+        ended_option_ids: set[int] | None = None,
+        replaced_by: int | None = None,
+    ) -> dict[int, list[int]]:
+        """作废匹配的整次发起人征询，按帖子返回待清理的公开面板。"""
+        if not thread_ids or (replaced_by is None and not ended_option_ids):
+            return {}
+
+        pending = (
+            ConfirmationSession.context == "proposal_rediscuss",
+            ConfirmationSession.status == ConfirmationStatus.PENDING,
+        )
+        threads = Proposal.discussion_thread_id.in_(thread_ids)  # type: ignore[attr-defined]
+        if replaced_by is not None:
+            # 先取得 SQLite 写锁，再读取票数并创建替代请求，与答复和结算串行。
+            proposal_ids = select(Proposal.id).where(threads)
+            await self.session.exec(
+                update(ConfirmationSession)
+                .where(*pending, ConfirmationSession.target_id.in_(proposal_ids))
+                .values(status=ConfirmationStatus.PENDING)
+            )
+
+        # 结束异议的调用方已在当前事务内写入关闭或删除状态。
+        statement = (
+            select(ConfirmationSession, Proposal.discussion_thread_id)
+            .join(Proposal, Proposal.id == ConfirmationSession.target_id)
+            .where(*pending, threads)
+        )
+        ended_keys = {str(option_id) for option_id in ended_option_ids or ()}
+        panels: dict[int, list[int]] = {}
+        for session, thread_id in (await self.session.exec(statement)).all():
+            payload = session.payload or {}
+            consents = payload.get("objection_consents")
+            # 普通提案组双重确认不参与替换，也不因某条异议结束而失效。
+            if not consents or (replaced_by is None and ended_keys.isdisjoint(consents)):
+                continue
+            session.status = ConfirmationStatus.CANCELED
+            session.canceler_id = replaced_by
+            session.payload = {**payload, "rediscuss_stale": True}
+            if message_ids := payload.get("message_ids"):
+                panels.setdefault(thread_id, []).extend(message_ids.values())
+
+        # 先释放待确认请求的唯一索引，再由调用方在同一事务中创建新请求。
+        await self.session.flush()
+        return panels
 
     async def lock_pending_rediscuss_session(self, session_id: int) -> ConfirmationSession | None:
         """先取得写锁，再读取同一重新讨论请求，串行处理多个面板的答复。"""

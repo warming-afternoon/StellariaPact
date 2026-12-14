@@ -34,6 +34,35 @@ class ModerationListener(commands.Cog):
         pass
 
     @commands.Cog.listener()
+    async def on_rediscuss_consents_invalidated(
+        self, panels: dict[int, list[int]], replaced: bool = False
+    ) -> None:
+        """在事务提交后逐条移除失效征询的按钮，独立处理缺失的消息。"""
+        notice = (
+            "本次征询已取消，提案组已重新发起讨论确认。"
+            if replaced
+            else "关联的异议已结束，本次重新讨论征询已失效。"
+        )
+        for thread_id, message_ids in panels.items():
+            try:
+                thread = await DiscordUtils.fetch_thread(self.bot, thread_id)
+            except Exception:
+                logger.exception("获取失效征询所在帖子失败 thread=%s", thread_id)
+                continue
+            if not thread:
+                continue
+            for message_id in message_ids:
+                try:
+                    await self.bot.api_scheduler.submit(
+                        thread.get_partial_message(message_id).edit(
+                            content=notice, embed=None, view=None
+                        ),
+                        2,
+                    )
+                except Exception:
+                    logger.exception("清理失效征询面板失败 message=%s", message_id)
+
+    @commands.Cog.listener()
     async def on_confirmation_completed(self, session: ConfirmationSessionDto):
         logger.debug(f"接收到确认完成事件，上下文: {session.context}，目标ID: {session.target_id}")
 
