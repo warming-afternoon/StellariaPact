@@ -2,7 +2,11 @@ from typing import TYPE_CHECKING
 
 import discord
 
-from StellariaPact.cogs.Punishment.dto import PunishmentTierDto, ThreadPunishmentHistoryDto
+from StellariaPact.cogs.Punishment.dto import (
+    PunishmentSnapshotDto,
+    PunishmentTierDto,
+    ThreadPunishmentHistoryDto,
+)
 from StellariaPact.cogs.Punishment.views.PunishmentHistoryModal import PunishmentHistoryModal
 
 from ..constants import MAX_CUSTOM_MUTE_MINUTES, OFF_TOPIC_REASON, chinese_number
@@ -30,6 +34,7 @@ class QuickPunishmentConfirmModal(discord.ui.Modal):
         self.target_user = target_user
         self.message = message
         self.tier = tier
+        self.snapshot = PunishmentSnapshotDto.from_history(history)
 
         # 顶部展示累计次数、本次档位和最近记录
         self.add_item(discord.ui.TextDisplay(self.build_summary(history, tier)))
@@ -115,6 +120,7 @@ class QuickPunishmentConfirmModal(discord.ui.Modal):
             message=self.message,
             target_user=self.target_user,
             cumulative=True,
+            expected_snapshot=self.snapshot,
             custom_reason=self.reason.value.strip() or None,
             custom_mute_minutes=minutes,
             custom_permanent_mute=permanent,

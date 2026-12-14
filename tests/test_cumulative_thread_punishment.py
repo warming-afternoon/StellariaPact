@@ -15,7 +15,7 @@ from StellariaPact.cogs.Punishment.constants import (
     PERMANENT_THREAD_MUTE,
     chinese_number,
 )
-from StellariaPact.cogs.Punishment.dto import PunishmentRecordDto
+from StellariaPact.cogs.Punishment.dto import PunishmentRecordDto, PunishmentSnapshotDto
 from StellariaPact.cogs.Punishment.listeners.PunishmentListener import PunishmentListener
 from StellariaPact.cogs.Punishment.logic.PunishmentLogic import PunishmentLogic
 from StellariaPact.cogs.Punishment.qo import (
@@ -95,6 +95,44 @@ async def test_custom_reason_and_duration_still_count(logic):
     short = await apply(logic, custom_mute_minutes=1)
     assert short.cumulative_count == 4
     assert short.mute_end_time == PERMANENT_THREAD_MUTE
+
+
+@pytest.mark.asyncio
+async def test_same_snapshot_cannot_escalate_concurrent_submissions_to_permanent(logic):
+    """两个管理员同时提交第三档时，锁内只允许一个窗口写入。"""
+    await apply(logic)
+    await apply(logic)
+    query = QueryThreadPunishmentQo(thread_id=10, target_user_id=20)
+    snapshot = PunishmentSnapshotDto.from_history(await logic.get_thread_history(query))
+    results = await asyncio.gather(
+        apply(logic, moderator_id=31, expected_snapshot=snapshot),
+        apply(logic, moderator_id=32, expected_snapshot=snapshot),
+        return_exceptions=True,
+    )
+    stale = [result for result in results if isinstance(result, BusinessRuleError)]
+    assert len(stale) == 1 and "窗口已过期" in str(stale[0])
+    current = await logic.get_thread_history(query)
+    assert current.total == current.cumulative_count == 3
+    assert current.latest.mute_end_time != PERMANENT_THREAD_MUTE
+
+
+@pytest.mark.asyncio
+async def test_cumulative_snapshot_detects_changes_even_with_same_count(logic):
+    """无历史、轻罚和解除后累计数相同，也要核对最新记录与解除状态。"""
+    query = QueryThreadPunishmentQo(thread_id=10, target_user_id=20)
+    empty = PunishmentSnapshotDto.from_history(await logic.get_thread_history(query))
+    light = await apply(logic, mode="off_topic")
+    with pytest.raises(BusinessRuleError, match="窗口已过期"):
+        await apply(logic, expected_snapshot=empty)
+    before_lift = PunishmentSnapshotDto.from_history(await logic.get_thread_history(query))
+    await lift(logic, light)
+    with pytest.raises(BusinessRuleError, match="窗口已过期"):
+        await apply(logic, expected_snapshot=before_lift)
+    # 每次重新确认都允许操作相同来源消息。
+    for count in (1, 2):
+        snapshot = PunishmentSnapshotDto.from_history(await logic.get_thread_history(query))
+        result = await apply(logic, expected_snapshot=snapshot, source_message_url="same")
+        assert result.cumulative_count == count
 
 
 @pytest.mark.asyncio

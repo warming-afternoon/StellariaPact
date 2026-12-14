@@ -2,6 +2,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
+from ..dto import PunishmentSnapshotDto
+
 
 @dataclass(slots=True)
 class ApplyThreadPunishmentQo:
@@ -45,3 +47,6 @@ class ApplyThreadPunishmentQo:
 
     custom_permanent_mute: bool = False
     """是否人工改为永久禁言。"""
+
+    expected_snapshot: PunishmentSnapshotDto | None = None
+    """累计处罚窗口打开时的状态，提交时在锁内比对。"""
