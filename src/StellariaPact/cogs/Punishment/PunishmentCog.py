@@ -29,6 +29,7 @@ from StellariaPact.share.MessageForwardService import MessageForwardError
 from StellariaPact.share.SafeDefer import safeDefer
 
 from .constants import format_thread_mute
+from .dto import PunishmentSnapshotDto
 from .logic.PunishmentLogic import PunishmentLogic
 from .logic.PunishmentPublicityService import PunishmentPublicityService
 from .qo import (
@@ -845,7 +846,9 @@ class PunishmentCog(
         )
         count = history.cumulative_count
         if count:
-            modal = OffTopicConfirmationModal(self, target_user, message, count)
+            modal = OffTopicConfirmationModal(
+                self, target_user, message, PunishmentSnapshotDto.from_history(history)
+            )
             await self.bot.api_scheduler.submit(interaction.response.send_modal(modal), priority=1)
             return
         await self.execute_quick_punishment(
@@ -1183,6 +1186,7 @@ class PunishmentCog(
                     custom_reason=qo.custom_reason,
                     custom_mute_minutes=qo.custom_mute_minutes,
                     custom_permanent_mute=qo.custom_permanent_mute,
+                    expected_snapshot=qo.expected_snapshot,
                 )
             )
         except BusinessRuleError as error:

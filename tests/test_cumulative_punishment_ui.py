@@ -9,7 +9,11 @@ from sqlmodel import SQLModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from StellariaPact.cogs.Punishment.constants import PERMANENT_THREAD_MUTE
-from StellariaPact.cogs.Punishment.dto import PunishmentRecordDto, ThreadPunishmentHistoryDto
+from StellariaPact.cogs.Punishment.dto import (
+    PunishmentRecordDto,
+    PunishmentSnapshotDto,
+    ThreadPunishmentHistoryDto,
+)
 from StellariaPact.cogs.Punishment.PunishmentCog import PunishmentCog
 from StellariaPact.cogs.Punishment.qo import (
     ApplyThreadPunishmentQo,
@@ -247,8 +251,47 @@ async def test_removal_modal_rechecks_state_and_permission_at_submission(context
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("choice", ["yes", "no"])
-async def test_off_topic_modal_defaults_yes_and_recomputes_count_on_no(context, choice):
+@pytest.mark.parametrize("duration", ["", "60", "0", "永久"])
+async def test_cumulative_modal_rejects_new_record_before_final_confirmation(context, duration):
+    """管理员看到第三档后，别人先处罚时旧窗口不可写入第四档。"""
+    await punish(context)
+    await punish(context)
+    message = MagicMock(spec=discord.Message, channel=context.thread)
+    context.cog._resolve_message_target = AsyncMock(return_value=context.target)
+    await context.cog.quick_punish_cumulative_message.__wrapped__(
+        context.cog, context.interaction, message
+    )
+    modal = context.interaction.response.send_modal.await_args.args[0]
+    assert modal.tier.minutes == 30
+    modal.duration._value = duration
+    with (
+        patch.object(RoleGuard, "hasRoles", return_value=True),
+        patch("StellariaPact.cogs.Punishment.PunishmentCog.safeDefer", new=AsyncMock()),
+    ):
+        # 零分钟的窗口在二次确认期间也可能过期。
+        if duration == "0":
+            await modal.on_submit(context.interaction)
+            view = context.interaction.response.send_message.await_args.kwargs["view"]
+            context.interaction.response.edit_message = AsyncMock()
+            await punish(context)
+            await view.confirm.callback(context.interaction)
+        else:
+            await punish(context)
+            await modal.on_submit(context.interaction)
+    assert "窗口已过期" in context.interaction.followup.send.await_args.args[0]
+    history = await context.cog.logic.get_thread_history(
+        QueryThreadPunishmentQo(thread_id=10, target_user_id=20)
+    )
+    assert history.total == history.cumulative_count == 3
+    assert history.latest.mute_end_time != PERMANENT_THREAD_MUTE
+    context.cog.publicity_service.resolve_channel.assert_not_awaited()
+    context.thread.send.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("choice, changed", [("yes", True), ("no", True), ("no", False)])
+async def test_off_topic_modal_checks_snapshot_only_for_cumulative(context, choice, changed):
+    """转为累计处罚时校验快照，坚持轻罚时维持原行为。"""
     await punish(context)
     message = MagicMock(
         spec=discord.Message, channel=context.thread, jump_url="https://discord.com/1"
@@ -266,7 +309,8 @@ async def test_off_topic_modal_defaults_yes_and_recomputes_count_on_no(context, 
             QueryThreadPunishmentQo(thread_id=10, target_user_id=20)
         )
     ).cumulative_count == 1
-    await punish(context)
+    if changed:
+        await punish(context)
     modal.choice._values = [choice]
     with (
         patch.object(RoleGuard, "hasRoles", return_value=True),
@@ -277,17 +321,23 @@ async def test_off_topic_modal_defaults_yes_and_recomputes_count_on_no(context, 
         await context.cog.logic.get_thread_history(
             QueryThreadPunishmentQo(thread_id=10, target_user_id=20)
         )
-    ).cumulative_count == (3 if choice == "no" else 2)
+    ).cumulative_count == 2
+    if changed and choice == "no":
+        assert "窗口已过期" in context.interaction.followup.send.await_args.args[0]
+        context.thread.send.assert_not_awaited()
+        return
     embed = context.thread.send.await_args.kwargs["embed"]
     assert embed.fields[0].value == (
-        "请不要歪楼滑坡，三次处罚" if choice == "no" else "请不要歪楼滑坡"
+        "请不要歪楼滑坡，二次处罚" if choice == "no" else "请不要歪楼滑坡"
     )
 
 
 @pytest.mark.asyncio
 async def test_confirmation_submit_checks_revoked_permissions(context):
     message = MagicMock(spec=discord.Message, channel=context.thread)
-    modal = OffTopicConfirmationModal(context.cog, context.target, message, 1)
+    modal = OffTopicConfirmationModal(
+        context.cog, context.target, message, PunishmentSnapshotDto(1, 1, None)
+    )
     with patch.object(RoleGuard, "hasRoles", return_value=False):
         await modal.on_submit(context.interaction)
     assert "没有执行处罚的权限" in context.interaction.response.send_message.await_args.args[0]

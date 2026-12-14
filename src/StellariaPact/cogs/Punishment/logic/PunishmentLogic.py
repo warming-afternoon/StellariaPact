@@ -17,6 +17,7 @@ from ..constants import (
 )
 from ..dto import (
     PunishmentRecordDto,
+    PunishmentSnapshotDto,
     PunishmentTierDto,
     ThreadPunishmentHistoryDto,
     ThreadPunishmentResult,
@@ -122,6 +123,22 @@ class PunishmentLogic:
                 count = await uow.punishment_record.get_cumulative_count(
                     thread_id=qo.thread_id, target_user_id=qo.target_user_id
                 )
+                # 与写入共用同一把锁，避免按管理员未确认的新档位执行处罚。
+                if quick_mode == "cumulative" and qo.expected_snapshot is not None:
+                    latest = await uow.punishment_record.get_latest(
+                        thread_id=qo.thread_id, target_user_id=qo.target_user_id
+                    )
+                    current = PunishmentSnapshotDto(
+                        cumulative_count=count,
+                        latest_id=latest.id if latest else None,
+                        lifted_at=latest.lifted_at if latest else None,
+                    )
+                    if current != qo.expected_snapshot:
+                        raise BusinessRuleError(
+                            "该用户的处罚记录已变化，处罚窗口已过期，请重新打开窗口确认。"
+                            f"（原累计 {qo.expected_snapshot.cumulative_count} 次，"
+                            f"当前累计 {count} 次）"
+                        )
                 # 累计次数与处罚历史在同一事务中读取和写入。
                 counts_toward_cumulative = not voting_allowed or mute_end_time is not None
                 if quick_mode is not None:

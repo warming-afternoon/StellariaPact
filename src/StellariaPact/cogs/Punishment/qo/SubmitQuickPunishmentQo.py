@@ -2,6 +2,8 @@ from dataclasses import dataclass
 
 import discord
 
+from ..dto import PunishmentSnapshotDto
+
 
 @dataclass(slots=True)
 class SubmitQuickPunishmentQo:
@@ -30,3 +32,6 @@ class SubmitQuickPunishmentQo:
 
     delete_source_message: bool = True
     """处罚成功后是否删除被处罚的源消息。"""
+
+    expected_snapshot: PunishmentSnapshotDto | None = None
+    """累计处罚窗口打开时的状态，二次确认也沿用此快照。"""
