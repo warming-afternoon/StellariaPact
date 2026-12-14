@@ -85,7 +85,7 @@ class PunishmentEmbedBuilder:
         target_user: discord.User | discord.Member,
         reason: str,
         origin_guild_name: str,
-        days: int,
+        hours: int,
         expires_at: datetime,
         evidence_url: str | None = None,
     ) -> discord.Embed:
@@ -95,7 +95,7 @@ class PunishmentEmbedBuilder:
             title="提案违规处罚",
             description=(
                 f"**目标用户**: {target_user.mention}\n"
-                f"**处理方式**: 限制参与提案活动 {days} 天\n"
+                f"**处理方式**: 限制参与提案活动 {hours} 小时\n"
                 f"**影响范围**: {PunishmentEmbedBuilder.PROPOSAL_VIOLATION_SCOPE}\n"
                 f"**截止时间**: <t:{expires_timestamp}:F> (<t:{expires_timestamp}:R>)\n"
                 f"**来源服务器**: {origin_guild_name}"

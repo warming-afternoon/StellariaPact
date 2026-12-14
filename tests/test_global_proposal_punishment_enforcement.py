@@ -38,17 +38,17 @@ class _ScalarResult:
 class ProposalPunishmentEnforcementTests(unittest.IsolatedAsyncioTestCase):
     """验证全局提案处罚在各个业务入口的最终强制拦截。"""
 
-    async def test_logic_rejects_duration_outside_one_to_thirty_days(self) -> None:
-        """业务逻辑层必须拒绝小于 1 天或超过 30 天的处罚时长。"""
+    async def test_logic_rejects_out_of_range_hours(self) -> None:
+        """业务逻辑层必须拒绝小于 1 小时或超过 720 小时的处罚时长。"""
         logic = PunishmentLogic(SimpleNamespace(db_handler=object()))  # type: ignore
-        for days in (0, 31):
-            with self.assertRaisesRegex(ValueError, "1 至 30"):
+        for hours in (0, 721):
+            with self.assertRaisesRegex(ValueError, "1 至 720 小时"):
                 await logic.apply_proposal_violation_punishment(
                     target_user_id=10,
                     moderator_id=20,
                     origin_guild_id=30,
                     origin_channel_id=40,
-                    days=days,
+                    hours=hours,
                     reason="测试",
                     evidence_url=None,
                     evidence_filename=None,
@@ -94,16 +94,21 @@ class ProposalPunishmentEnforcementTests(unittest.IsolatedAsyncioTestCase):
         )
         logic = PunishmentLogic(SimpleNamespace(db_handler=object()))  # type: ignore
 
-        with patch(
-            "StellariaPact.cogs.Punishment.logic.PunishmentLogic.UnitOfWork",
-            return_value=uow,
+        # 固定当前时间，验证最短处罚恰好在一小时后到期。
+        now = datetime.now(timezone.utc)
+        with (
+            patch(
+                "StellariaPact.cogs.Punishment.logic.PunishmentLogic.UnitOfWork", return_value=uow
+            ),
+            patch("StellariaPact.cogs.Punishment.logic.PunishmentLogic.datetime") as clock,
         ):
+            clock.now.return_value = now
             result = await logic.apply_proposal_violation_punishment(
                 target_user_id=10,
                 moderator_id=20,
                 origin_guild_id=30,
                 origin_channel_id=40,
-                days=3,
+                hours=1,
                 reason="测试处罚",
                 evidence_url=None,
                 evidence_filename=None,
@@ -111,6 +116,7 @@ class ProposalPunishmentEnforcementTests(unittest.IsolatedAsyncioTestCase):
                 moderator_display_name="管理者",
             )
 
+        self.assertEqual(captured_expiry, now + timedelta(hours=1))
         self.assertEqual(result, (77, captured_expiry))
         uow.commit.assert_awaited_once()
         uow.operation_log.log_operation.assert_awaited_once()

@@ -369,13 +369,13 @@ class PunishmentCog(
     )
     @app_commands.rename(
         target_user="用户",
-        days="天数",
+        hours="小时数",
         reason="处罚理由",
         evidence="处罚依据",
     )
     @app_commands.describe(
         target_user="要处罚的用户",
-        days="处罚天数，必须为 1 至 30 天",
+        hours="处罚时长，必须为 1 至 720 小时",
         reason="处罚理由",
         evidence="可选的处罚依据图片",
     )
@@ -384,16 +384,16 @@ class PunishmentCog(
         self,
         interaction: discord.Interaction,
         target_user: discord.Member,
-        days: app_commands.Range[int, 1, 30],
+        hours: app_commands.Range[int, 1, 720],
         reason: str,
         evidence: discord.Attachment | None = None,
     ) -> None:
         """限时禁止用户参与本机器人范围内的提案活动。"""
         if not await self._validate_global_command(interaction, target_user, reason):
             return
-        if not 1 <= days <= 30:
+        if not 1 <= hours <= 720:
             await interaction.response.send_message(
-                "处罚天数必须在 1 至 30 天之间。", ephemeral=True
+                "处罚时长必须在 1 至 720 小时之间。", ephemeral=True
             )
             return
         if evidence and (
@@ -416,7 +416,7 @@ class PunishmentCog(
                 moderator_id=moderator.id,
                 origin_guild_id=guild.id,
                 origin_channel_id=channel_id,
-                days=days,
+                hours=hours,
                 reason=reason.strip(),
                 evidence_url=evidence.url if evidence else None,
                 evidence_filename=evidence.filename if evidence else None,
@@ -440,7 +440,7 @@ class PunishmentCog(
             target_user=target_user,
             reason=reason.strip(),
             origin_guild_name=guild.name,
-            days=days,
+            hours=hours,
             expires_at=expires_at,
             evidence_url=evidence.url if evidence else None,
         )
@@ -456,7 +456,7 @@ class PunishmentCog(
             )
         await interaction.followup.send(
             self._build_delivery_summary(
-                f"已对 {target_user.mention} 执行 {days} 天提案违规处罚。",
+                f"已对 {target_user.mention} 执行 {hours} 小时提案违规处罚。",
                 public_sent,
                 dm_sent,
             ),

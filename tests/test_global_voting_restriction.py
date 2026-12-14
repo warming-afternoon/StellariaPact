@@ -265,12 +265,12 @@ class GlobalProposalPunishmentRepositoryTests(unittest.IsolatedAsyncioTestCase):
         )
         violation_id, _ = await logic.apply_proposal_violation_punishment(
             **common,
-            days=3,
+            hours=720,
         )
         with self.assertRaises(GlobalProposalPunishmentAlreadyActiveError):
             await logic.apply_proposal_violation_punishment(
                 **common,
-                days=5,
+                hours=5,
             )
         lifted_permanent_id, _ = await logic.lift_global_voting_restriction(
             target_user_id=10,
@@ -533,9 +533,9 @@ class GlobalVotingRestrictionCommandTests(unittest.IsolatedAsyncioTestCase):
             parameter.display_name: parameter for parameter in commands["提案违规处罚"].parameters
         }
         self.assertTrue(violation_parameters["用户"].required)
-        self.assertTrue(violation_parameters["天数"].required)
-        self.assertEqual(violation_parameters["天数"].min_value, 1)
-        self.assertEqual(violation_parameters["天数"].max_value, 30)
+        self.assertTrue(violation_parameters["小时数"].required)
+        self.assertEqual(violation_parameters["小时数"].min_value, 1)
+        self.assertEqual(violation_parameters["小时数"].max_value, 720)
         self.assertTrue(violation_parameters["处罚理由"].required)
         self.assertFalse(violation_parameters["处罚依据"].required)
 
@@ -569,15 +569,16 @@ class GlobalVotingRestrictionCommandTests(unittest.IsolatedAsyncioTestCase):
 
     def test_proposal_violation_embed_contains_expiry_and_scope(self) -> None:
         """限时处罚公示必须明确展示截止时间和完整限制范围。"""
-        expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+        expires_at = datetime.now(timezone.utc) + timedelta(hours=7)
         embed = PunishmentEmbedBuilder.create_proposal_violation_embed(
             moderator=SimpleNamespace(mention="<@20>"),  # type: ignore[arg-type]
             target_user=SimpleNamespace(mention="<@10>"),  # type: ignore[arg-type]
             reason="测试处罚",
             origin_guild_name="测试服务器",
-            days=7,
+            hours=7,
             expires_at=expires_at,
         )
+        self.assertIn("限制参与提案活动 7 小时", embed.description or "")
         self.assertIn("草案支持票", embed.description or "")
         self.assertIn("创建提案", embed.description or "")
         self.assertIn(str(int(expires_at.timestamp())), embed.description or "")

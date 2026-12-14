@@ -337,7 +337,7 @@ class PunishmentLogic:
         moderator_id: int,
         origin_guild_id: int,
         origin_channel_id: int,
-        days: int,
+        hours: int,
         reason: str,
         evidence_url: str | None,
         evidence_filename: str | None,
@@ -345,9 +345,9 @@ class PunishmentLogic:
         moderator_display_name: str,
     ) -> tuple[int, datetime]:
         """创建用户的机器人全局提案违规处罚。"""
-        if not 1 <= days <= 30:
-            raise ValueError("提案违规处罚天数必须在 1 至 30 天之间。")
-        expires_at = datetime.now(timezone.utc) + timedelta(days=days)
+        if not 1 <= hours <= 720:
+            raise ValueError("提案违规处罚时长必须在 1 至 720 小时之间。")
+        expires_at = datetime.now(timezone.utc) + timedelta(hours=hours)
         async with UnitOfWork(self.bot.db_handler) as uow:
             punishment = await uow.global_proposal_punishment.create_punishment(
                 target_user_id=target_user_id,
