@@ -122,53 +122,45 @@ class ModerationLogic:
         """处理"重新讨论"命令的业务流程。"""
         resolution_type = ObjectionResolutionType(resolution_type)
 
-        async with UnitOfWork(self.bot.db_handler) as uow:
-            proposal = await uow.proposal.get_proposal_by_thread_id(channel_id)
-            if not proposal:
-                raise ValueError("未找到关连的提案。")
-            current_status = ProposalStatus(proposal.status)
-            # 只有管理员显式要求征询时，才统计多数票异议并请发起人确认
-            majority_objections = (
-                await self._get_majority_objections(
-                    uow,
-                    channel_id,
-                    check_minimum_age=(
-                        current_status == ProposalStatus.UNDER_OBJECTION
-                        and resolution_type == ObjectionResolutionType.NORMAL
-                    ),
-                )
-                if request_consent
-                else []
-            )
-
-        payload: dict = {
-            "resolution_type": int(resolution_type),
-            # 无条件记录发起时的状态，供确认完成时做并发过时校验
-            "proposal_status": int(current_status),
-        }
-        if majority_objections:
-            if any(not option.creator_id for option in majority_objections):
-                raise ValueError("有赞成票居多的异议缺少发起人记录，无法发起重新讨论确认。")
-            payload["objection_consents"] = {
-                str(option.option_id): option.model_dump(
-                    include={"creator_id", "choice_text"}
-                )
-                for option in majority_objections
-            }
-
         # 发起通用确认流程
         return await self._initiate_proposal_confirmation(
             channel_id=channel_id,
             guild_id=guild_id,
             user_id=user_id,
             user_role_ids=user_role_ids,
-            expected_status=[current_status],
+            expected_status=list(ProposalStatus),
             context="proposal_rediscuss",
             error_message="提案当前状态异常，无法重新讨论。",
             integrity_error_message="操作失败：此提案的确认流程刚刚已被另一位管理员发起。",
             reason=description,
-            payload=payload,
+            payload={"resolution_type": int(resolution_type)},
+            request_consent=request_consent,
         )
+
+    async def _prepare_rediscuss_payload(
+        self, uow: UnitOfWork, proposal: Proposal, payload: dict, request_consent: bool
+    ) -> None:
+        """在替换旧征询的事务内按最新提案状态和票数确定本次确认人。"""
+        payload["proposal_status"] = int(proposal.status)
+        if not request_consent:
+            return
+
+        majority = await self._get_majority_objections(
+            uow,
+            proposal.discussion_thread_id,
+            check_minimum_age=(
+                proposal.status == ProposalStatus.UNDER_OBJECTION
+                and payload["resolution_type"] == ObjectionResolutionType.NORMAL
+            ),
+        )
+        if not majority:
+            return
+        if any(not option.creator_id for option in majority):
+            raise ValueError("有赞成票居多的异议缺少发起人记录，无法发起重新讨论确认。")
+        payload["objection_consents"] = {
+            str(option.option_id): option.model_dump(include={"creator_id", "choice_text"})
+            for option in majority
+        }
 
     async def _get_majority_objections(
         self,
@@ -316,15 +308,21 @@ class ModerationLogic:
         reason: str | None = None,
         check_24h: bool = False,
         payload: dict | None = None,
+        request_consent: bool = False,
     ) -> Optional[ExecuteProposalResultDto]:
         """
         发起提案确认流程的通用私有方法。
         """
         session_dto: ConfirmationSessionDto | None = None
-        objection_consents = (payload or {}).get("objection_consents")
+        replaced_panels: dict[int, list[int]] = {}
 
         try:
             async with UnitOfWork(self.bot.db_handler) as uow:
+                if context == "proposal_rediscuss":
+                    # 后续校验或新建失败时，旧征询的取消也一起回滚。
+                    replaced_panels = await uow.confirmation_session.invalidate_rediscuss_consents(
+                        {channel_id}, replaced_by=user_id
+                    )
                 proposal = await uow.proposal.get_proposal_by_thread_id(channel_id)
                 if not proposal:
                     raise ValueError("未找到关连的提案。")
@@ -340,6 +338,11 @@ class ModerationLogic:
                     raise ValueError(error_message)
 
                 assert proposal.id is not None
+
+                if context == "proposal_rediscuss":
+                    assert payload is not None
+                    await self._prepare_rediscuss_payload(uow, proposal, payload, request_consent)
+                objection_consents = (payload or {}).get("objection_consents")
 
                 config_roles = self.bot.config.get("roles", {})
                 initiator_role_keys = [
@@ -378,6 +381,9 @@ class ModerationLogic:
         except IntegrityError:
             raise ValueError(integrity_error_message)
 
+        if replaced_panels:
+            self.bot.dispatch("rediscuss_consents_invalidated", replaced_panels, True)
+
         if not session_dto:
             return None
 
@@ -405,6 +411,9 @@ class ModerationLogic:
         async with UnitOfWork(self.bot.db_handler) as uow:
             session = await uow.confirmation_session.lock_pending_rediscuss_session(session_id)
             if not session:
+                # 发布期间已被替换或结算，仍允许调用方清理已发送的面板。
+                if message_ids is None:
+                    return
                 raise ValueError("此重新讨论请求已结束。")
 
             if message_ids is None:
@@ -487,7 +496,7 @@ class ModerationLogic:
             session.payload = {**payload, "rediscuss_stale": True}
             return []
 
-        affected_messages = await self._close_proposal_objections(
+        affected_messages, _ = await self._close_proposal_objections(
             uow, proposal, resolution_type, session.reason
         )
         proposal.status = ProposalStatus.DISCUSSION
@@ -731,9 +740,12 @@ class ModerationLogic:
                 and new_status == ProposalStatus.DISCUSSION
             )
 
+            expired_panels = {}
             if needs_objection_closure:
-                session_message_ids_to_refresh = await self._close_proposal_objections(
-                    uow, proposal, resolution_type, resolution_description
+                session_message_ids_to_refresh, expired_panels = (
+                    await self._close_proposal_objections(
+                        uow, proposal, resolution_type, resolution_description
+                    )
                 )
 
             proposal.status = new_status
@@ -741,6 +753,8 @@ class ModerationLogic:
             uow.session.add(proposal)
             await uow.commit()
 
+        if expired_panels:
+            self.bot.dispatch("rediscuss_consents_invalidated", expired_panels)
         await self.refresh_objection_vote_panels(session_message_ids_to_refresh)
         return result
 
@@ -750,8 +764,8 @@ class ModerationLogic:
         proposal: Proposal,
         resolution_type: int,
         resolution_description: str | None,
-    ) -> list[int]:
-        """结束当前提案的异议选项并返回需要刷新的投票消息。"""
+    ) -> tuple[list[int], dict[int, list[int]]]:
+        """关闭异议，返回需刷新的投票消息和失效的征询面板。"""
         sessions = await uow.vote_session.get_all_sessions_in_thread_with_details(
             proposal.discussion_thread_id
         )
@@ -762,12 +776,16 @@ class ModerationLogic:
             resolution_type=resolution_type,
             resolution_description=resolution_description,
         )
+        expired_panels = await uow.confirmation_session.invalidate_rediscuss_consents(
+            {proposal.discussion_thread_id},
+            ended_option_ids={opt.id for opt in closed_options if opt.id is not None},
+        )
         affected_session_ids = {option.session_id for option in closed_options}
         return [
             session.context_message_id
             for session in sessions
             if session.id in affected_session_ids and session.context_message_id is not None
-        ]
+        ], expired_panels
 
     async def execute_objection_removal(
         self,
@@ -797,6 +815,10 @@ class ModerationLogic:
                 resolution_type=resolution_type,
                 resolution_description=resolution_description,
             )
+            expired_panels = await uow.confirmation_session.invalidate_rediscuss_consents(
+                {proposal.discussion_thread_id},
+                ended_option_ids={opt.id for opt in closed_options if opt.id is not None},
+            )
             affected_session_ids = {option.session_id for option in closed_options}
             session_message_ids_to_refresh = [
                 s.context_message_id
@@ -818,6 +840,8 @@ class ModerationLogic:
             result = ProposalDto.model_validate(proposal)
             await uow.commit()
 
+        if expired_panels:
+            self.bot.dispatch("rediscuss_consents_invalidated", expired_panels)
         await self.refresh_objection_vote_panels(session_message_ids_to_refresh)
         return result, restored_discussion
 

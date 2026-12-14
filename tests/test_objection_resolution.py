@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import discord
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
@@ -9,6 +9,7 @@ from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from StellariaPact.cogs.Moderation.Cog import Moderation
+from StellariaPact.cogs.Moderation.listeners.ModerationListener import ModerationListener
 from StellariaPact.cogs.Moderation.ModerationLogic import ModerationLogic
 from StellariaPact.cogs.Moderation.qo import BuildConfirmationEmbedQo
 from StellariaPact.cogs.Moderation.views.MaliciousObjectionHistoryModal import (
@@ -20,7 +21,9 @@ from StellariaPact.cogs.Moderation.views.ModerationEmbedBuilder import (
 from StellariaPact.cogs.Moderation.views.ObjectionRemovalModal import (
     ObjectionRemovalModal,
 )
+from StellariaPact.cogs.Voting.VotingLogic import VotingLogic
 from StellariaPact.dto import ObjectionSelectionDto, ObjectionViolationRecordDto
+from StellariaPact.models.ConfirmationSession import ConfirmationSession
 from StellariaPact.models.Proposal import Proposal
 from StellariaPact.models.UserVote import UserVote
 from StellariaPact.models.VoteOption import VoteOption
@@ -302,6 +305,140 @@ class ObjectionResolutionTests(unittest.IsolatedAsyncioTestCase):
                 user_id=20, agreed=True,
             )
         self.assertIsNotNone(await logic.handle_rediscuss_proposal(100, 1, 40, {101}))
+
+    async def _start_consents(self, thread_id: int = 100):
+        """创建两条多数票异议的征询，另留一条不涉及征询的异议。"""
+        proposal_id, vote_id, ids = await self._seed_proposal(
+            thread_id=thread_id, objection_count=3
+        )
+        async with AsyncSession(self.engine) as session:
+            for user_id, index in [(31, 1), (32, 1), (31, 2)]:
+                session.add(UserVote(
+                    session_id=vote_id, user_id=user_id, option_type=1,
+                    choice_index=index, choice=1,
+                ))
+            await session.commit()
+        logic = ModerationLogic(self.bot)
+        result = await logic.handle_rediscuss_proposal(
+            thread_id, 1, 40, {101}, request_consent=True
+        )
+        request_id = result.session_dto.id
+        await logic.register_rediscuss_panels(
+            request_id, {str(ids[0]): thread_id + 1, str(ids[1]): thread_id + 2}
+        )
+        return logic, proposal_id, request_id, ids
+
+    async def test_reissue_replaces_consents_without_reusing_answers(self):
+        """替换征询时只取消本帖旧请求，旧按钮不能操作新请求。"""
+        logic, _, old_id, ids = await self._start_consents()
+        _, _, other_id, _ = await self._start_consents(200)
+        await logic.answer_rediscuss_objection(
+            session_id=old_id, option_key=str(ids[0]), message_id=101, user_id=20, agreed=True
+        )
+        result = await logic.handle_rediscuss_proposal(100, 1, 41, {102}, request_consent=True)
+        new = result.session_dto
+        self.assertNotEqual(old_id, new.id)
+        self.assertEqual(new.confirmed_parties, {})
+        self.assertNotIn("message_ids", new.payload)
+        self.bot.dispatch.assert_called_once_with(
+            "rediscuss_consents_invalidated", {100: [101, 102]}, True
+        )
+        async with AsyncSession(self.engine) as session:
+            old = await session.get(ConfirmationSession, old_id)
+            self.assertEqual(old.status, ConfirmationStatus.CANCELED)
+            self.assertEqual(old.canceler_id, 41)
+            other = await session.get(ConfirmationSession, other_id)
+            self.assertEqual(other.status, ConfirmationStatus.PENDING)
+        with self.assertRaisesRegex(ValueError, "已结束"):
+            await logic.answer_rediscuss_objection(
+                session_id=old_id, option_key=str(ids[1]), message_id=102, user_id=20, agreed=True
+            )
+        await logic.register_rediscuss_panels(new.id, {str(ids[0]): 501, str(ids[1]): 502})
+        partial = await logic.answer_rediscuss_objection(
+            session_id=new.id, option_key=str(ids[1]), message_id=502, user_id=20, agreed=True
+        )
+        self.assertEqual(partial.status, ConfirmationStatus.PENDING)
+
+    async def test_failed_reissue_keeps_old_consents_and_double_confirmation_is_protected(self):
+        """校验失败时保留旧征询，重新发起不会覆盖现有提案组双签。"""
+        logic, _, old_id, ids = await self._start_consents()
+        async with AsyncSession(self.engine) as session:
+            fresh = await session.get(VoteOption, ids[2])
+            fresh.created_at = datetime.now(timezone.utc)
+            await session.commit()
+        with self.assertRaisesRegex(ValueError, "未满 1 小时"):
+            await logic.handle_rediscuss_proposal(100, 1, 41, {102}, request_consent=True)
+        self.bot.dispatch.assert_not_called()
+        async with AsyncSession(self.engine) as session:
+            self.assertEqual(
+                (await session.get(ConfirmationSession, old_id)).status, ConfirmationStatus.PENDING
+            )
+        double = await logic.handle_rediscuss_proposal(100, 1, 41, {102})
+        self.assertNotIn("objection_consents", double.session_dto.payload)
+        with self.assertRaisesRegex(ValueError, "另一位管理员"):
+            await logic.handle_rediscuss_proposal(100, 1, 40, {101})
+        async with AsyncSession(self.engine) as session:
+            canceled = await session.get(ConfirmationSession, old_id)
+            self.assertEqual(canceled.status, ConfirmationStatus.CANCELED)
+            pending = await session.get(ConfirmationSession, double.session_dto.id)
+            self.assertEqual(pending.status, ConfirmationStatus.PENDING)
+
+    async def test_ending_linked_objection_invalidates_entire_request(self):
+        """自动结算、手动移除、删除、关闭主投票均释放整次征询。"""
+        voting = VotingLogic(self.bot)
+        for thread, action in enumerate(("settle", "remove", "delete", "close"), start=100):
+            with self.subTest(action=action):
+                logic, proposal_id, old_id, ids = await self._start_consents(thread)
+                # 非关联异议的删除不应影响征询。
+                await voting.delete_vote_option(thread + 1000, ids[2])
+                async with AsyncSession(self.engine) as session:
+                    old = await session.get(ConfirmationSession, old_id)
+                    self.assertEqual(old.status, ConfirmationStatus.PENDING)
+                if action == "settle":
+                    async with AsyncSession(self.engine) as session:
+                        option = await session.get(VoteOption, ids[0])
+                        option.created_at = datetime.now(timezone.utc) - timedelta(hours=13)
+                        await session.commit()
+                    await voting.settle_expired_objections()
+                elif action == "remove":
+                    await logic.execute_objection_removal(
+                        proposal_id=proposal_id,
+                        option_ids=[ids[0]],
+                        resolution_type=ObjectionResolutionType.NORMAL,
+                        resolution_description=None,
+                    )
+                elif action == "delete":
+                    await voting.delete_vote_option(thread + 1000, ids[0])
+                else:
+                    await voting.tally_and_close_session(
+                        SimpleNamespace(context_message_id=thread + 1000)
+                    )
+                async with AsyncSession(self.engine) as session:
+                    old = await session.get(ConfirmationSession, old_id)
+                    self.assertEqual(old.status, ConfirmationStatus.CANCELED)
+                    self.assertTrue(old.payload["rediscuss_stale"])
+                self.bot.dispatch.assert_any_call(
+                    "rediscuss_consents_invalidated", {thread: [thread + 1, thread + 2]}
+                )
+                self.assertIsNotNone(await logic.handle_rediscuss_proposal(thread, 1, 40, {101}))
+
+    async def test_invalidated_panels_are_disabled_even_if_one_message_is_missing(self):
+        """单条历史面板不可编辑时仍清理同次征询的其他按钮。"""
+        async def submit(coro, priority):
+            return await coro
+
+        self.bot.api_scheduler = SimpleNamespace(submit=submit)
+        thread = Mock(spec=discord.Thread)
+        missing = SimpleNamespace(edit=AsyncMock(side_effect=RuntimeError("消息不存在")))
+        valid = SimpleNamespace(edit=AsyncMock())
+        thread.get_partial_message.side_effect = [missing, valid]
+        with patch(
+            "StellariaPact.cogs.Moderation.listeners.ModerationListener.DiscordUtils.fetch_thread",
+            new=AsyncMock(return_value=thread),
+        ):
+            await ModerationListener(self.bot).on_rediscuss_consents_invalidated({100: [101, 102]})
+        self.assertIsNone(valid.edit.await_args.kwargs["view"])
+        self.assertIn("已失效", valid.edit.await_args.kwargs["content"])
 
     async def test_normal_multi_remove_proceeds_and_records_tallies(self) -> None:
         _, _, option_ids = await self._seed_proposal()
