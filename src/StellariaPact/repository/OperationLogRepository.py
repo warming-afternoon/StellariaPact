@@ -1,6 +1,6 @@
 import logging
 
-from sqlmodel import select
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from StellariaPact.models.OperationLog import OperationLog
@@ -50,3 +50,21 @@ class OperationLogRepository:
         )
         result = await self.session.exec(statement)
         return list(result.all())
+
+    async def get_latest_operator_id(
+        self, *, guild_id: int, target_type: str, target_id: int, op_type: int, action: str
+    ) -> int | None:
+        """查询同一服务器内对指定目标执行该操作的最后一位成员。"""
+        statement = (
+            select(OperationLog.operator_id)
+            .where(
+                OperationLog.guild_id == guild_id,
+                OperationLog.target_type == target_type,
+                OperationLog.target_id == target_id,
+                OperationLog.op_type == op_type,
+                OperationLog.action == action,
+            )
+            .order_by(col(OperationLog.created_at).desc(), col(OperationLog.id).desc())
+            .limit(1)
+        )
+        return (await self.session.exec(statement)).first()

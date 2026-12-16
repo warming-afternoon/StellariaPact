@@ -12,7 +12,7 @@ from StellariaPact.cogs.Moderation.views.ConfirmationView import ConfirmationVie
 from StellariaPact.cogs.Moderation.views.ModerationEmbedBuilder import ModerationEmbedBuilder
 from StellariaPact.dto.ProposalIntakeDto import ProposalIntakeDto
 from StellariaPact.share import DiscordUtils
-from StellariaPact.share.enums import IntakeStatus
+from StellariaPact.share.enums import IntakeStatus, LogOperationType
 from StellariaPact.share.ProposalContentFormatter import (
     DEFAULT_PROPOSAL_RULES_URL,
     ProposalContentFormatter,
@@ -97,12 +97,54 @@ class IntakeDiscordHelper:
     # 更新审核帖消息与标签
     # -------------------------
 
+    @staticmethod
+    def _format_review_message(
+        header: str,
+        comment: str,
+        *,
+        rejected_by_id: int | None,
+        review_body: str = "",
+        extra_info: str = "",
+        is_notice: bool = False,
+    ) -> tuple[str, discord.Embed | None]:
+        """按单条消息的剩余长度展示完整审核意见，优先保留状态和操作人。"""
+        max_len = 2000
+        if rejected_by_id is not None:
+            header += f"\n👤 **操作人：** <@{rejected_by_id}>"
+
+        footer = "📝 如有疑问，申请人可联系管理组了解详细情况。"
+        separator = "\n" if is_notice else " "
+        details = f"\n\n💬 **审核意见：**{separator}{comment}"
+        if is_notice:
+            details += f"\n---\n{footer}"
+
+        # 手动拒绝时优先保留提案正文。其他审核沿用原截断规则，除非连意见都放不下。
+        embed = None
+        ellipsis = "……"
+        remaining = max_len - len(header + details + extra_info)
+        if len(review_body) > remaining and (
+            rejected_by_id is not None or remaining < len(ellipsis)
+        ):
+            embed = discord.Embed(
+                title="💬 审核意见", description=comment, color=discord.Color.blurple()
+            )
+            if is_notice:
+                embed.set_footer(text=footer)
+            remaining += len(details)
+            details = ""
+
+        # 提案本身也过长时，沿用首楼正文的截断规则。
+        if len(review_body) > remaining:
+            review_body = review_body[: remaining - len(ellipsis)] + ellipsis
+        return review_body + header + details + extra_info, embed
+
     async def update_review_thread_message(
         self,
         intake_dto: ProposalIntakeDto,
         view: discord.ui.View | None,
         extra_note: str | None = None,
         notify_proposer: bool = False,
+        rejected_by_id: int | None = None,
     ):
         """更新审核帖子首楼内容，并在需要时通知提案人。"""
         if not intake_dto.review_thread_id:
@@ -129,36 +171,58 @@ class IntakeDiscordHelper:
             review_body = ProposalContentFormatter.format_review_body(
                 intake_dto, submitted_ts, id_label="议案ID"
             )
-            status_block = "\n".join([
-                "",
-                f"{status_emoji} **状态：** {status_text}\n",
-                f"💬 **审核意见：** {intake_dto.review_comment or '（无）'}",
-            ])
+            # 支持票不足也会进入拒绝状态，刷新时不能把首位批准人当成操作人。
+            if intake_dto.status != IntakeStatus.REJECTED:
+                rejected_by_id = None
+            elif rejected_by_id is None:
+                async with UnitOfWork(self.bot.db_handler) as uow:
+                    rejected_by_id = await uow.operation_log.get_latest_operator_id(
+                        guild_id=intake_dto.guild_id,
+                        target_type="intake",
+                        target_id=intake_dto.id,
+                        op_type=LogOperationType.INTAKE,
+                        action="reject",
+                    )
+
+            extra_info = ""
             if intake_dto.status == IntakeStatus.PENDING_REVIEW or intake_dto.reviewer_id_3:
-                status_block += f"\n👥 **审核进度：** {intake_dto.review_count}/3 管理已确认"
+                extra_info += f"\n👥 **审核进度：** {intake_dto.review_count}/3 管理已确认"
             if extra_note:
-                status_block += f"\n\nℹ️ {extra_note}"
+                extra_info += f"\n\nℹ️ {extra_note}"
 
-            # 截断控制：Discord 消息内容上限 2000 字符
-            max_len = 2000
-            if len(review_body) + len(status_block) > max_len:
-                max_body_len = max_len - len(status_block) - len("……")
-                review_body = review_body[:max_body_len] + "……"
-
-            await msg.edit(content=review_body + status_block, embed=None, view=view)
+            comment = intake_dto.review_comment or "（无）"
+            content, embed = self._format_review_message(
+                f"\n{status_emoji} **状态：** {status_text}",
+                comment,
+                rejected_by_id=rejected_by_id,
+                review_body=review_body,
+                extra_info=extra_info,
+            )
+            await msg.edit(
+                content=content,
+                embed=embed,
+                view=view,
+                allowed_mentions=discord.AllowedMentions.none() if rejected_by_id else None,
+            )
 
             if notify_proposer and intake_dto.reviewer_id and intake_dto.reviewed_at:
-                notify_lines = [
-                    f"<@{intake_dto.author_id}> 您的议案已被审核！",
-                    "## 📋 审核记录",
+                notice, notice_embed = self._format_review_message(
+                    f"<@{intake_dto.author_id}> 您的议案已被审核！\n"
+                    "## 📋 审核记录\n"
                     f"{status_emoji} **审核结果：** {status_text}",
-                    "",
-                    "💬 **审核意见：**",
-                    intake_dto.review_comment or "（无）",
-                    "---",
-                    "📝 如有疑问，申请人可联系管理组了解详细情况。",
-                ]
-                await thread.send("\n".join(notify_lines))
+                    comment,
+                    rejected_by_id=rejected_by_id,
+                    is_notice=True,
+                )
+                # 保留可点击的操作人名称，只向提案人发送提醒。
+                mentions = None
+                if rejected_by_id:
+                    mentions = discord.AllowedMentions(
+                        users=[discord.Object(id=intake_dto.author_id)],
+                        roles=False,
+                        everyone=False,
+                    )
+                await thread.send(notice, embed=notice_embed, allowed_mentions=mentions)
 
         except discord.NotFound:
             logger.error(f"无法在帖子 {thread.id} 中找到起始消息。")

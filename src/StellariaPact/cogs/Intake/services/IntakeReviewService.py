@@ -163,7 +163,7 @@ class IntakeReviewService:
         # 修改审核帖首楼内容并发送审核公示
         view = IntakeReviewView(self.bot, intake_dto)
         await self.discord_helper.update_review_thread_message(
-            intake_dto, view=view, notify_proposer=True
+            intake_dto, view=view, notify_proposer=True, rejected_by_id=reviewer_id
         )
 
         # 修改审核帖标题和标签
