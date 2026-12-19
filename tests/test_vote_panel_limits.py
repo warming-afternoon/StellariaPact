@@ -1,7 +1,8 @@
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 from StellariaPact.cogs.Voting.views.VoteEmbedBuilder import VoteEmbedBuilder
-from StellariaPact.dto.vote_session import OptionResult, VoteDetailDto
+from StellariaPact.dto.vote_session import OptionResult, VoteDetailDto, VoterInfo
 
 
 def build_details(count: int) -> VoteDetailDto:
@@ -40,6 +41,63 @@ def build_details(count: int) -> VoteDetailDto:
         objection_options=options,
         voters=[],
     )
+
+
+def test_only_objections_do_not_appear_as_normal_votes():
+    """仅有异议时，扁平列表和会话合计都不能充当普通票。"""
+    details = build_details(1)
+    details.options = details.objection_options.copy()
+    option = details.objection_options[0]
+    option.approve_votes = option.total_votes = 1
+    details.total_approve_votes = details.total_votes = 1
+    details.voters = [VoterInfo(user_id=42, choice=1, option_type=1, choice_index=1)]
+    link = "https://discord.com/channels/1/2/3"
+    results = VoteEmbedBuilder.build_vote_result_embeds("测试", details, link)
+    assert len(results) == 1
+    assert "异议投票已结束" in results[0].title
+    assert link in results[0].description
+    assert results[0].fields[1].value == "1"
+    names = VoteEmbedBuilder.build_voter_list_embeds_from_details(details)
+    assert len(names) == 1 and "异议 1" in names[0].title
+
+    proposal = SimpleNamespace(title="测试", content="正文")
+    for embeds in (
+        VoteEmbedBuilder.create_vote_panel_embed_v2("测试", details),
+        VoteEmbedBuilder.build_voting_channel_embed(proposal, details, link),
+    ):
+        normal = next(embed for embed in embeds if embed.title == "普通投票")
+        assert not any(field.name.startswith("总") for field in normal.fields)
+        assert "赞成异议: 1" in embeds[-1].fields[0].value
+
+
+def test_results_separate_same_index_and_keep_legacy_options():
+    """同序号的两类选项独立展示，未分类的旧普通票仍能结算。"""
+    details = build_details(1)
+    normal = details.objection_options[0].model_copy(update={"choice_text": "普通方案"})
+    details.normal_options = [normal]
+    details.options = [normal, *details.objection_options]
+    for style in (1, 2):
+        details.ui_style = style
+        regular, objection = VoteEmbedBuilder.build_vote_result_embeds("测试", details)
+        assert "普通方案" in str(regular.to_dict())
+        assert "异议 1" not in str(regular.to_dict())
+        assert "普通方案" not in str(objection.to_dict())
+
+    legacy = build_details(0)
+    legacy.options = [normal]
+    results = VoteEmbedBuilder.build_vote_result_embeds("测试", legacy)
+    assert len(results) == 1 and "普通方案" in results[0].fields[0].name
+
+
+def test_objection_results_keep_all_options_across_pages():
+    """主投票结束时，较多异议也能按完整选项分页。"""
+    details = build_details(13)
+    details.options = details.objection_options.copy()
+    results = VoteEmbedBuilder.build_vote_result_embeds("测试", details)
+    assert [len(embed.fields) for embed in results] == [24, 24, 4]
+    assert [field.name for embed in results for field in embed.fields[::4]] == [
+        f"**异议 {i} : 异议 {i}**" for i in range(1, 14)
+    ]
 
 
 def test_vote_panel_caps_objection_fields():

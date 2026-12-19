@@ -172,78 +172,63 @@ class VoteEmbedBuilder:
         return embed
 
     @staticmethod
+    def _normal_options(details: VoteDetailDto) -> list[OptionResult]:
+        """只有未分类的旧投票才使用包含全部选项的扁平列表。"""
+        if details.normal_options or details.objection_options:
+            return details.normal_options
+        return details.options
+
+    @staticmethod
     def build_vote_result_embeds(
         topic: str, result: VoteDetailDto, jump_url: str | None = None
     ) -> list[discord.Embed]:
-        """
-        构建通用投票结果的 Embed 消息列表。
-        第一个是普通投票embed，如果有异议投票，则追加第二个异议投票结果embed。
-        当 ui_style == 2 时，采用简洁样式排列结果。
-        """
-        embeds = []
-        description = None
-        if jump_url:
-            description = f"[点击跳转至原投票]({jump_url})"
+        """分别生成普通和异议结算卡片，跳转链接放在第一张卡片上。"""
+        embeds: list[discord.Embed] = []
+        normal_options = VoteEmbedBuilder._normal_options(result)
+        for is_objection, options in ((False, normal_options), (True, result.objection_options)):
+            # 只有异议时跳过普通卡片。完全没有选项时仍保留结束通知。
+            if not options and (is_objection or result.objection_options):
+                continue
 
-        # --- 普通投票 Embed ---
-        normal_embed = discord.Embed(
-            title=f"议题「{topic}」的投票已结束",
-            description=description,
-            color=discord.Color.dark_green(),
-        )
-
-        normal_options = result.normal_options if result.normal_options else result.options
-        if normal_options:
-            for option in normal_options:
-                if result.ui_style == 2:
-                    # 简洁样式：标题包含支持人数，Value 显示选项文本
-                    normal_embed.add_field(
-                        name=f"**选项 {option.choice_index} : 支持人数 {option.approve_votes}**",
-                        value=option.choice_text,
-                        inline=False,
-                    )
-                else:
-                    # 标准样式：展示 赞成/反对/总票数 详情
-                    normal_embed.add_field(
-                        name=f"**选项 {option.choice_index} : {option.choice_text}**",
+            compact = not is_objection and result.ui_style == 2
+            label = "异议" if is_objection else "选项"
+            title = f"议题「{topic}」的{'异议' if is_objection else ''}投票已结束"
+            color = discord.Color.orange() if is_objection else discord.Color.dark_green()
+            # 标准样式每项占 4 个字段，简洁样式为每项 200 字的正文和标题预留空间。
+            page_size = 20 if compact else 6
+            page_count = max(1, math.ceil(len(options) / page_size))
+            for page in range(page_count):
+                embed = discord.Embed(title=title, color=color)
+                if jump_url and not embeds:
+                    embed.description = f"[点击跳转至原投票]({jump_url})"
+                if page_count > 1:
+                    embed.set_footer(text=f"第 {page + 1}/{page_count} 页")
+                start = page * page_size
+                for option in options[start:start + page_size]:
+                    if compact:
+                        embed.add_field(
+                            name=(
+                                f"**选项 {option.choice_index} : 支持人数 {option.approve_votes}**"
+                            ),
+                            value=option.choice_text,
+                            inline=False,
+                        )
+                        continue
+                    embed.add_field(
+                        name=f"**{label} {option.choice_index} : {option.choice_text}**",
                         value="",
                         inline=False,
                     )
-                    normal_embed.add_field(
-                        name="赞成", value=str(option.approve_votes), inline=True
+                    embed.add_field(
+                        name="赞成异议" if is_objection else "赞成",
+                        value=str(option.approve_votes),
                     )
-                    normal_embed.add_field(
-                        name="反对", value=str(option.reject_votes), inline=True
+                    embed.add_field(
+                        name="反对异议" if is_objection else "反对",
+                        value=str(option.reject_votes),
                     )
-                    normal_embed.add_field(
-                        name="总票数", value=str(option.total_votes), inline=True
-                    )
-
-        embeds.append(normal_embed)
-
-        # --- 异议投票 Embed ---
-        if result.objection_options:
-            objection_embed = discord.Embed(
-                title=f"议题「{topic}」的异议投票已结束",
-                color=discord.Color.orange(),
-            )
-            for option in result.objection_options:
-                objection_embed.add_field(
-                    name=f"**异议 {option.choice_index} : {option.choice_text}**",
-                    value="",
-                    inline=False,
-                )
-                objection_embed.add_field(
-                    name="赞成异议", value=str(option.approve_votes), inline=True
-                )
-                objection_embed.add_field(
-                    name="反对异议", value=str(option.reject_votes), inline=True
-                )
-                objection_embed.add_field(
-                    name="总票数", value=str(option.total_votes), inline=True
-                )
-
-            embeds.append(objection_embed)
+                    embed.add_field(name="总票数", value=str(option.total_votes))
+                embeds.append(embed)
 
         return embeds
 
@@ -268,7 +253,7 @@ class VoteEmbedBuilder:
         # 辅助获取选项文本的方法
         def get_option_text(opt_type, idx):
             if opt_type == 0:
-                opts = result.normal_options if result.normal_options else result.options
+                opts = VoteEmbedBuilder._normal_options(result)
                 prefix = "选项"
             else:
                 opts = result.objection_options
@@ -346,9 +331,7 @@ class VoteEmbedBuilder:
         embed.add_field(name="投票截止时间", value=end_time_value, inline=False)
 
         # 每个选项仅占一个字段，截取正文以满足 Embed 字段和总长度限制。
-        normal_options = vote_details.normal_options
-        if not normal_options and not vote_details.objection_options:
-            normal_options = vote_details.options
+        normal_options = VoteEmbedBuilder._normal_options(vote_details)
         options = [(False, option) for option in normal_options]
         options += [(True, option) for option in vote_details.objection_options]
         start = page * page_size
@@ -494,10 +477,7 @@ class VoteEmbedBuilder:
         embeds.append(proposal_embed)
 
         # --- 普通投票 Embed---
-        normal_options = vote_details.normal_options
-        if not normal_options and not vote_details.objection_options:
-            # 兼容旧数据：若未拆分类型且不存在异议选项，回退使用扁平 options
-            normal_options = vote_details.options
+        normal_options = VoteEmbedBuilder._normal_options(vote_details)
 
         normal_embed = discord.Embed(
             title="普通投票",
@@ -539,7 +519,8 @@ class VoteEmbedBuilder:
                 else "暂无选项"
             )
             normal_embed.description = desc
-            if vote_details.realtime_flag:
+            # 会话总票数包含异议票，不能用来展示空的普通投票。
+            if vote_details.realtime_flag and not vote_details.objection_options:
                 normal_embed.add_field(
                     name="总赞成票",
                     value=str(vote_details.total_approve_votes),
@@ -631,11 +612,7 @@ class VoteEmbedBuilder:
         embeds.append(rule_embed)
 
         # --- 普通投票 Embed ---
-        # 普通选项来源：优先使用 normal_options，回退到 options
-        normal_options = vote_details.normal_options
-        if not normal_options and not vote_details.objection_options:
-            # 只有无分类的旧数据才回退到扁平选项，避免把异议当成普通票。
-            normal_options = vote_details.options
+        normal_options = VoteEmbedBuilder._normal_options(vote_details)
         if normal_options:
             normal_embed = discord.Embed(
                 title="普通投票",
@@ -683,7 +660,8 @@ class VoteEmbedBuilder:
                 description=desc,
                 color=discord.Color.green(),
             )
-            if vote_details.realtime_flag:
+            # 会话总票数包含异议票，不能用来展示空的普通投票。
+            if vote_details.realtime_flag and not vote_details.objection_options:
                 normal_embed.add_field(
                     name="总赞成票",
                     value=str(vote_details.total_approve_votes),
