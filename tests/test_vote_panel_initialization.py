@@ -13,6 +13,7 @@ from StellariaPact.cogs.Voting.listeners.ModerationEventListener import Moderati
 from StellariaPact.cogs.Voting.views.VoteView import VoteView
 from StellariaPact.cogs.Voting.views.VotingChannelView import VotingChannelView
 from StellariaPact.dto import ProposalDto
+from StellariaPact.dto.vote_session import OptionResult
 from StellariaPact.models.Proposal import Proposal
 from StellariaPact.models.VoteOption import VoteOption
 from StellariaPact.models.VoteSession import VoteSession
@@ -124,11 +125,15 @@ class VotePanelInitializationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(list((await session.exec(select(VoteSession))).all()), [])
             self.assertEqual(list((await session.exec(select(VoteOption))).all()), [])
 
-    async def test_first_post_has_four_buttons_and_no_initial_options_or_mentions(self):
+    async def test_initial_vote_is_sent_once_separately_from_first_post(self):
+        """并发转段只发一条独立投票，重建时也只编辑这条消息。"""
         thread = Mock(spec=discord.Thread)
         thread.id = 100
+        thread.name = "测试提案"
         thread.guild = self.thread.guild
-        thread.send = AsyncMock()
+        panel = SimpleNamespace(id=200, edit=AsyncMock())
+        thread.send = AsyncMock(return_value=panel)
+        thread.fetch_message = AsyncMock(return_value=panel)
         thread.starter_message = SimpleNamespace(
             id=100, content="提案正文", edit=AsyncMock()
         )
@@ -141,24 +146,83 @@ class VotePanelInitializationTests(unittest.IsolatedAsyncioTestCase):
                 self.listener.on_proposal_starter_vote_requested(self.proposal),
                 self.listener.on_proposal_starter_vote_requested(self.proposal),
             )
+            await self.listener.on_proposal_starter_vote_requested(self.proposal, force=True)
 
-        thread.starter_message.edit.assert_awaited_once()
-        thread.send.assert_not_awaited()
+        thread.starter_message.edit.assert_not_awaited()
+        thread.send.assert_awaited_once()
+        thread.fetch_message.assert_awaited_once_with(panel.id)
+        panel.edit.assert_awaited_once()
         self.channel.send.assert_not_awaited()
-        edit = thread.starter_message.edit.await_args.kwargs
-        self.assertNotIn("content", edit)
-        self.assertEqual(edit["allowed_mentions"].to_dict(), {"parse": []})
-        self.assertEqual(edit["embeds"][1].description, "暂无选项")
+        sent = thread.send.await_args.kwargs
+        self.assertNotIn("content", sent)
+        self.assertEqual(sent["allowed_mentions"].to_dict(), {"parse": []})
+        self.assertEqual(sent["embeds"][1].description, "暂无选项")
         self.assertEqual(
-            [item.label for item in edit["view"].children],
+            [item.label for item in sent["view"].children],
             ["投票", "规则管理", "创建投票选项", "创建异议"],
         )
         async with AsyncSession(self.engine) as session:
             vote = (await session.exec(select(VoteSession))).one()
-            self.assertEqual(vote.context_message_id, 100)
+            self.assertEqual(vote.context_message_id, panel.id)
+            self.assertEqual(vote.context_thread_id, thread.id)
+            self.assertIsNone(vote.voting_channel_message_id)
             self.assertFalse(vote.notify_flag)
             self.assertEqual(vote.total_choices, 0)
             self.assertEqual(list((await session.exec(select(VoteOption))).all()), [])
+
+    async def test_initial_vote_send_failure_allows_retry(self):
+        """发送失败时不能留下阻止重试的空会话。"""
+        thread = Mock(spec=discord.Thread, id=100, guild=self.thread.guild)
+        thread.starter_message = SimpleNamespace(id=100, content="提案正文", edit=AsyncMock())
+        thread.send = AsyncMock(side_effect=[RuntimeError("模拟失败"), SimpleNamespace(id=201)])
+        with patch(
+            "StellariaPact.cogs.Voting.listeners.ModerationEventListener.DiscordUtils.fetch_thread",
+            new=AsyncMock(return_value=thread),
+        ):
+            with self.assertLogs(ModerationEventListener.__module__, level="ERROR"):
+                await self.listener.on_proposal_starter_vote_requested(self.proposal)
+            await self.listener.on_proposal_starter_vote_requested(self.proposal)
+
+        async with AsyncSession(self.engine) as session:
+            vote = (await session.exec(select(VoteSession))).one()
+            self.assertEqual(vote.context_message_id, 201)
+        thread.starter_message.edit.assert_not_awaited()
+
+    async def test_closed_vote_links_to_panel_and_batches_objections_without_mentions(self):
+        """较长的异议结算应分批发送，保留独立面板的链接且不通知提案组。"""
+        thread = Mock(spec=discord.Thread, id=100, guild=self.thread.guild)
+        thread.name = "测试提案"
+        thread.starter_message = self.thread.starter_message
+        thread.send = AsyncMock(return_value=SimpleNamespace(id=200))
+        with patch(
+            "StellariaPact.cogs.Voting.listeners.ModerationEventListener.DiscordUtils.fetch_thread",
+            new=AsyncMock(return_value=thread),
+        ):
+            await self.listener.on_proposal_starter_vote_requested(self.proposal)
+            details = await self.listener.logic.get_vote_details(200)
+            details.status = 0
+            details.objection_options = [
+                OptionResult(
+                    choice_index=i, choice_text="议" * 200,
+                    approve_votes=1, reject_votes=0, total_votes=1,
+                )
+                for i in range(1, 31)
+            ]
+            details.options = details.objection_options.copy()
+            details.total_choices = len(details.options)
+            thread.send.reset_mock()
+            self.bot.config["roles"] = {"councilModerator": 99}
+            session = SimpleNamespace(id=1, context_thread_id=100, context_message_id=200)
+            await InnerEventListener(self.bot).on_vote_finished(session, details)
+
+        calls = thread.send.await_args_list
+        self.assertGreater(len(calls), 1)
+        first = calls[0].kwargs["embeds"][0]
+        self.assertIn("https://discord.com/channels/1/100/200", first.description)
+        for call in calls:
+            self.assertFalse(call.kwargs.get("content"))
+            self.assertLessEqual(sum(map(len, call.kwargs["embeds"])), 6000)
+        self.assertEqual(sum(len(e.fields) for c in calls for e in c.kwargs["embeds"]), 30 * 4)
 
     async def test_explicit_options_are_preserved(self):
         await self.create_panel(["同意方案甲", "同意方案乙"])

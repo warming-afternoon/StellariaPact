@@ -92,7 +92,7 @@ class ModerationEventListener(commands.Cog):
     async def on_proposal_starter_vote_requested(
         self, proposal: ProposalDto, force: bool = False
     ):
-        """为通过转段确认的讨论帖创建首楼投票，按需修复已存在的面板。"""
+        """转段后在讨论帖内单独发送初始投票，已有面板按原消息 ID 修复。"""
         thread_id = proposal.discussion_thread_id
         if not thread_id:
             return
@@ -125,10 +125,9 @@ class ModerationEventListener(commands.Cog):
                     realtime=True,
                     notify=False,
                     options=[],
-                    on_starter=True,
                 )
         except Exception:
-            logger.exception("为提案 %s 创建首楼投票失败", proposal.id)
+            logger.exception("为提案 %s 创建初始投票失败", proposal.id)
 
     async def _repair_starter_panel(
         self,
@@ -189,8 +188,6 @@ class ModerationEventListener(commands.Cog):
         ui_style: int = 1,
         description: str | None = None,
         creator: discord.User | discord.Member | None = None,
-        *,
-        on_starter: bool = False,
     ):
         """
         在讨论帖内创建核心投票面板并保存到数据库
@@ -240,7 +237,7 @@ class ModerationEventListener(commands.Cog):
                 guild_id=thread.guild.id,
                 thread_id=thread.id,
                 proposal_id=proposal_dto.id,
-                context_message_id=starter_message.id if on_starter else 0,
+                context_message_id=0,
                 realtime=realtime,
                 anonymous=anonymous,
                 notify_flag=notify,
@@ -262,9 +259,6 @@ class ModerationEventListener(commands.Cog):
                 creator_id=creator.id if creator else None,
                 creator_name=creator.display_name if creator else None
             )
-            if not on_starter:
-                await uow.commit()
-
             # 从数据库查询刚创建的选项，构建 VoteDetailDto
             vote_options = await uow.vote_option.get_vote_options(session_dto.id)
             vote_details_options = [
@@ -304,18 +298,12 @@ class ModerationEventListener(commands.Cog):
                 topic=proposal_dto.title,
                 vote_details=initial_vote_details,
             )
-            if on_starter:
-                await self.bot.api_scheduler.submit(
-                    starter_message.edit(
-                        embeds=embeds, view=view, allowed_mentions=discord.AllowedMentions.none()
-                    ),
-                    priority=5,
-                )
-                initial_vote_details.context_message_id = starter_message.id
-                return initial_vote_details
-
+            # 首楼只用于读取截止时间。发送成功后再一并提交，失败时允许重试。
             message = await self.bot.api_scheduler.submit(
-                thread.send(embeds=embeds, view=view), priority=5
+                thread.send(
+                    embeds=embeds, view=view, allowed_mentions=discord.AllowedMentions.none()
+                ),
+                priority=5,
             )
 
             # 更新消息ID
