@@ -251,6 +251,31 @@ async def test_removal_modal_rechecks_state_and_permission_at_submission(context
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("count", [0, 3])
+async def test_cumulative_modal_inputs_precede_history(context, count):
+    """核对发给 Discord 的组件顺序，首次处罚不附加空历史。"""
+    for _ in range(count):
+        await punish(context)
+    message = MagicMock(spec=discord.Message, channel=context.thread)
+    context.cog._resolve_message_target = AsyncMock(return_value=context.target)
+    await context.cog.quick_punish_cumulative_message.__wrapped__(
+        context.cog, context.interaction, message
+    )
+    modal = context.interaction.response.send_modal.await_args.args[0]
+    summary, reason, duration, *history = modal.to_components()
+    assert f"已累计 **{count} 次**" in summary["content"]
+    assert modal.tier.label in summary["content"]
+    assert "原因：" not in summary["content"]
+    assert reason["components"][0]["custom_id"] == modal.reason.custom_id
+    assert duration["components"][0]["custom_id"] == modal.duration.custom_id
+    if count:
+        assert len(history) == 1
+        assert history[0]["content"].count("原因：") == count
+    else:
+        assert not history
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("duration", ["", "60", "0", "永久"])
 async def test_cumulative_modal_rejects_new_record_before_final_confirmation(context, duration):
     """管理员看到第三档后，别人先处罚时旧窗口不可写入第四档。"""

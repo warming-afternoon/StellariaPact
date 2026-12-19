@@ -36,8 +36,13 @@ class QuickPunishmentConfirmModal(discord.ui.Modal):
         self.tier = tier
         self.snapshot = PunishmentSnapshotDto.from_history(history)
 
-        # 顶部展示累计次数、本次档位和最近记录
-        self.add_item(discord.ui.TextDisplay(self.build_summary(history, tier)))
+        # 顶部只展示累计次数和本次档位，避免历史记录把输入框挤出首屏
+        summary = (
+            f"该用户在本帖已累计 **{history.cumulative_count} 次**，"
+            f"共 {history.total} 条处罚记录。\n"
+            f"本次为**{tier.label}**。"
+        )
+        self.add_item(discord.ui.TextDisplay(summary))
 
         default_reason = f"{OFF_TOPIC_REASON}，{chinese_number(tier.ordinal)}次处罚"
         self.reason = discord.ui.TextInput(
@@ -57,18 +62,13 @@ class QuickPunishmentConfirmModal(discord.ui.Modal):
         )
         self.add_item(self.duration)
 
+        if history.records:
+            self.add_item(discord.ui.TextDisplay(self.build_history(history)))
+
     @staticmethod
-    def build_summary(history: ThreadPunishmentHistoryDto, tier: PunishmentTierDto) -> str:
-        """把累计次数、本次档位和全部记录拼成弹窗说明。"""
-        lines = [
-            f"该用户在本帖已累计 **{history.cumulative_count} 次**，"
-            f"共 {history.total} 条处罚记录。",
-            f"本次为**{tier.label}**。",
-        ]
-        if not history.records:
-            return "\n".join(lines)
-        lines.append("")
-        lines.append("以下按时间从新到旧列出全部记录（🔸 计次、⚪ 计次已解除）：")
+    def build_history(history: ThreadPunishmentHistoryDto) -> str:
+        """按时间倒序展示处罚记录，并在超长时说明省略的条数。"""
+        lines = ["历史记录（由新到旧，🔸 计次、⚪ 计次已解除）"]
         # 按完整条目累加，避免把链接或单条记录从中间截断
         budget = 3500 - 80
         current_length = len("\n".join(lines))
