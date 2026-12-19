@@ -592,11 +592,12 @@ class InnerEventListener(commands.Cog):
             logger.info(f"投票会话 {session.id} 结束，生成跳转链接: {jump_url}")
 
             # 构建主结果 Embeds (包含普通投票和异议投票结果)
-            result_embeds = VoteEmbedBuilder.build_vote_result_embeds(
+            all_embeds_to_send = VoteEmbedBuilder.build_vote_result_embeds(
                 topic, result, jump_url=jump_url
             )
-
-            all_embeds_to_send = result_embeds
+            # 没有普通选项和异议时，跳过公告、投票者名单和身份组提醒。
+            if not all_embeds_to_send:
+                return
 
             # 如果不是匿名投票，则构建并添加各选项的投票者名单
             if not result.is_anonymous and result.voters:
