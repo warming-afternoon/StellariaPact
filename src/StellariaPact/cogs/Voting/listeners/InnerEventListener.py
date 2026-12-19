@@ -616,21 +616,23 @@ class InnerEventListener(commands.Cog):
                 if mentions:
                     content_to_send = " ".join(mentions)
 
-            # 分批发送所有 Embeds
-            # Discord 一次最多发送 10 个 embeds
-            for i in range(0, len(all_embeds_to_send), 10):
-                chunk = all_embeds_to_send[i : i + 10]
-                # 只在第一条消息中添加 content
-                if i == 0 and content_to_send:
+            # 单条消息的所有卡片共享 6000 字符上限，提案组只在首条收到通知。
+            chunk: list[discord.Embed] = []
+            size = 0
+            for embed in all_embeds_to_send:
+                if chunk and (len(chunk) == 10 or size + len(embed) > 6000):
                     await self.bot.api_scheduler.submit(
-                        thread.send(content=content_to_send, embeds=chunk),
-                        priority=5,
+                        thread.send(content=content_to_send or None, embeds=chunk), priority=5
                     )
-                else:
-                    await self.bot.api_scheduler.submit(
-                        thread.send(embeds=chunk),
-                        priority=5,
-                    )
+                    chunk = []
+                    size = 0
+                    content_to_send = ""
+                chunk.append(embed)
+                size += len(embed)
+            if chunk:
+                await self.bot.api_scheduler.submit(
+                    thread.send(content=content_to_send or None, embeds=chunk), priority=5
+                )
         except Exception as e:
             logger.error(
                 f"处理 'on_vote_finished' 事件时出错 (会话ID: {session.id}): {e}",
