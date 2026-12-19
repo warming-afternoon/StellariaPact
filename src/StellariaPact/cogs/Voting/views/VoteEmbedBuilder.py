@@ -186,8 +186,7 @@ class VoteEmbedBuilder:
         embeds: list[discord.Embed] = []
         normal_options = VoteEmbedBuilder._normal_options(result)
         for is_objection, options in ((False, normal_options), (True, result.objection_options)):
-            # 只有异议时跳过普通卡片。完全没有选项时仍保留结束通知。
-            if not options and (is_objection or result.objection_options):
+            if not options:
                 continue
 
             compact = not is_objection and result.ui_style == 2
@@ -196,7 +195,7 @@ class VoteEmbedBuilder:
             color = discord.Color.orange() if is_objection else discord.Color.dark_green()
             # 标准样式每项占 4 个字段，简洁样式为每项 200 字的正文和标题预留空间。
             page_size = 20 if compact else 6
-            page_count = max(1, math.ceil(len(options) / page_size))
+            page_count = math.ceil(len(options) / page_size)
             for page in range(page_count):
                 embed = discord.Embed(title=title, color=color)
                 if jump_url and not embeds:
@@ -519,23 +518,6 @@ class VoteEmbedBuilder:
                 else "暂无选项"
             )
             normal_embed.description = desc
-            # 会话总票数包含异议票，不能用来展示空的普通投票。
-            if vote_details.realtime_flag and not vote_details.objection_options:
-                normal_embed.add_field(
-                    name="总赞成票",
-                    value=str(vote_details.total_approve_votes),
-                    inline=True,
-                )
-                normal_embed.add_field(
-                    name="总反对票",
-                    value=str(vote_details.total_reject_votes),
-                    inline=True,
-                )
-                normal_embed.add_field(
-                    name="总票数",
-                    value=str(vote_details.total_votes),
-                    inline=True,
-                )
         embeds.append(normal_embed)
 
         # --- 异议投票 Embed（仅在存在异议选项时追加）---
@@ -649,7 +631,6 @@ class VoteEmbedBuilder:
                 )
             embeds.append(normal_embed)
         else:
-            # 没有普通选项时，显示总票数汇总
             desc = (
                 f"{vote_details.description}\n\n暂无选项"
                 if vote_details.description
@@ -660,23 +641,6 @@ class VoteEmbedBuilder:
                 description=desc,
                 color=discord.Color.green(),
             )
-            # 会话总票数包含异议票，不能用来展示空的普通投票。
-            if vote_details.realtime_flag and not vote_details.objection_options:
-                normal_embed.add_field(
-                    name="总赞成票",
-                    value=str(vote_details.total_approve_votes),
-                    inline=True,
-                )
-                normal_embed.add_field(
-                    name="总反对票",
-                    value=str(vote_details.total_reject_votes),
-                    inline=True,
-                )
-                normal_embed.add_field(
-                    name="总票数",
-                    value=str(vote_details.total_votes),
-                    inline=True,
-                )
             embeds.append(normal_embed)
 
         # --- 异议投票 Embed（仅在存在异议选项时追加）---

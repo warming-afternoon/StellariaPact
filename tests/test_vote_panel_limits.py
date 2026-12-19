@@ -43,6 +43,23 @@ def build_details(count: int) -> VoteDetailDto:
     )
 
 
+def test_empty_vote_panels_hide_totals_before_and_after_closing():
+    """没有选项时，讨论帖和投票区面板在结算前后都不展示总票数。"""
+    details = build_details(0)
+    details.max_choices_per_user = 999999
+    proposal = SimpleNamespace(title="测试", content="正文")
+    link = "https://discord.com/channels/1/2/3"
+    for status in (1, 0):
+        details.status = status
+        for embeds in (
+            VoteEmbedBuilder.create_vote_panel_embed_v2("测试", details),
+            VoteEmbedBuilder.build_voting_channel_embed(proposal, details, link),
+        ):
+            normal = next(embed for embed in embeds if embed.title == "普通投票")
+            assert normal.description == "暂无选项"
+            assert not normal.fields
+
+
 def test_only_objections_do_not_appear_as_normal_votes():
     """仅有异议时，扁平列表和会话合计都不能充当普通票。"""
     details = build_details(1)

@@ -188,6 +188,37 @@ class VotePanelInitializationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(vote.context_message_id, 201)
         thread.starter_message.edit.assert_not_awaited()
 
+    async def close_panel(self):
+        """结算当前投票并仅记录结束事件发送的消息。"""
+        self.thread.name = self.proposal.title
+        self.thread.send.reset_mock()
+        self.bot.config["roles"] = {"councilModerator": 99}
+        session = SimpleNamespace(id=1, context_thread_id=100, context_message_id=200)
+        details = await self.listener.logic.tally_and_close_session(session)
+        self.assertEqual(details.status, 0)
+        with patch(
+            "StellariaPact.cogs.Voting.listeners.InnerEventListener.DiscordUtils.fetch_thread",
+            new=AsyncMock(return_value=self.thread),
+        ):
+            await InnerEventListener(self.bot).on_vote_finished(session, details)
+
+    async def test_empty_vote_closes_without_announcement(self):
+        """没有任何选项时，即使开启结束通知也不发消息。"""
+        await self.create_panel([])
+        await self.close_panel()
+        self.thread.send.assert_not_called()
+
+    async def test_option_without_votes_still_announces_result(self):
+        """存在选项但无人投票时，仍公布零票结果并按设置提醒。"""
+        await self.create_panel(["方案甲"])
+        await self.close_panel()
+        self.thread.send.assert_awaited_once()
+        message = self.thread.send.await_args.kwargs
+        self.assertEqual(message["content"], "<@&99>")
+        (result,) = message["embeds"]
+        self.assertIn("方案甲", result.fields[0].name)
+        self.assertEqual(result.fields[-1].value, "0")
+
     async def test_closed_vote_links_to_panel_and_batches_objections_without_mentions(self):
         """较长的异议结算应分批发送，保留独立面板的链接且不通知提案组。"""
         thread = Mock(spec=discord.Thread, id=100, guild=self.thread.guild)
