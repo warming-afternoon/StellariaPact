@@ -18,6 +18,7 @@ from StellariaPact.share.auth.RoleGuard import RoleGuard
 from StellariaPact.share.enums import IntakeStatus
 from StellariaPact.share.UnitOfWork import UnitOfWork
 
+from .ExecutorConfig import ExecutorConfig
 from .IntakeCloser import IntakeCloser
 from .IntakeLogic import IntakeLogic
 from .IntakeModal import IntakeModal
@@ -60,10 +61,6 @@ class IntakeCog(
                 ephemeral=True,
             )
             return
-        allowed, message = await self.logic.check_submission_limit(interaction.guild_id or 0)
-        if not allowed:
-            await interaction.response.send_message(message, ephemeral=True)
-            return
 
         draft = self.logic.get_draft(interaction.user.id)
         modal = IntakeModal(draft)
@@ -102,9 +99,9 @@ class IntakeCog(
         embed.add_field(
             name="审核流程",
             value=(
-                "1. 提交后议案将在预审核论坛创建审核帖\n"
-                "2. 管理员审核通过后发送到投票频道\n"
-                "3. 需要获得 **20** 个支持才能进入讨论阶段"
+                "1. 填写正文后，选择执行成员或部门并提交。\n"
+                "2. 执行人全部确认后，原帖进入管理组预审。\n"
+                "3. 预审通过后公示，集满 20 张支持票进入讨论。"
             ),
             inline=False,
         )
@@ -215,7 +212,11 @@ class IntakeCog(
             intake_dto = ProposalIntakeDto.model_validate(intake)
 
         # 根据状态决定是否显示审核按钮
-        if intake_dto.status in (IntakeStatus.PENDING_REVIEW, IntakeStatus.MODIFICATION_REQUIRED):
+        if intake_dto.status in (
+            IntakeStatus.PENDING_EXECUTORS,
+            IntakeStatus.PENDING_REVIEW,
+            IntakeStatus.MODIFICATION_REQUIRED,
+        ):
             view = IntakeReviewView(self.bot, intake_dto)
         else:
             view = None
@@ -237,3 +238,4 @@ async def setup(bot: StellariaPactBot):
     intake_cog = IntakeCog(bot)
     await bot.add_cog(intake_cog)
     await bot.add_cog(IntakeEventListenerCog(bot, intake_cog))
+    await bot.add_cog(ExecutorConfig(bot))

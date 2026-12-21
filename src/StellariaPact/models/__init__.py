@@ -3,6 +3,7 @@ from .AnnouncementChannelMonitor import AnnouncementChannelMonitor
 from .BaseModel import BaseModel
 from .ConfirmationSession import ConfirmationSession
 from .GlobalProposalPunishment import GlobalProposalPunishment
+from .IntakeDepartment import IntakeDepartment
 from .Objection import Objection
 from .OperationLog import OperationLog
 from .Proposal import Proposal
@@ -22,6 +23,7 @@ __all__ = [
     "BaseModel",
     "ConfirmationSession",
     "GlobalProposalPunishment",
+    "IntakeDepartment",
     "Objection",
     "OperationLog",
     "Proposal",

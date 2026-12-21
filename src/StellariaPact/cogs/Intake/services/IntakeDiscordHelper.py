@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING
+from weakref import WeakValueDictionary
 
 import discord
 
@@ -31,6 +33,30 @@ class IntakeDiscordHelper:
 
     def __init__(self, bot: "StellariaPactBot"):
         self.bot = bot
+        self._executor_locks: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
+
+    async def refresh_executors(self, intake_id: int) -> ProposalIntakeDto:
+        """串行刷新同帖并重读最新记录，防止较慢的 Discord 请求覆盖后一次确认。"""
+        from StellariaPact.cogs.Intake.views.IntakeReviewView import IntakeReviewView
+
+        async with self._executor_locks.setdefault(intake_id, asyncio.Lock()):
+            async with UnitOfWork(self.bot.db_handler) as uow:
+                intake = await uow.intake.get_intake_by_id(intake_id)
+                if not intake:
+                    raise ValueError("草案不存在。")
+                dto = ProposalIntakeDto.model_validate(intake)
+            if dto.status in (
+                IntakeStatus.PENDING_EXECUTORS,
+                IntakeStatus.PENDING_REVIEW,
+                IntakeStatus.MODIFICATION_REQUIRED,
+                IntakeStatus.WITHDRAWN,
+            ):
+                view = None
+                if dto.status != IntakeStatus.WITHDRAWN:
+                    view = IntakeReviewView(self.bot, dto)
+                await self.update_review_thread_message(dto, view=view)
+                await self.update_review_thread_tags(dto)
+            return dto
 
     # -------------------------
     # 状态显示映射
@@ -40,6 +66,9 @@ class IntakeDiscordHelper:
     def get_review_result_text(status: int) -> str:
         """根据状态获取审核结果文本。"""
         result_map = {
+            int(IntakeStatus.PENDING_EXECUTORS): "待执行人确认",
+            int(IntakeStatus.PENDING_REVIEW): "待审核",
+            int(IntakeStatus.WITHDRAWN): "已撤回",
             int(IntakeStatus.SUPPORT_COLLECTING): "审核通过",
             int(IntakeStatus.REJECTED): "审核拒绝",
             int(IntakeStatus.MODIFICATION_REQUIRED): "要求修改",
@@ -51,6 +80,8 @@ class IntakeDiscordHelper:
     def get_tag_name_for_status(status: int) -> str | None:
         """根据状态获取对应的标签键名"""
         status_tag_map = {
+            int(IntakeStatus.PENDING_EXECUTORS): "pending_executors",
+            int(IntakeStatus.WITHDRAWN): "withdrawn",
             int(IntakeStatus.PENDING_REVIEW): "pending_review",
             int(IntakeStatus.SUPPORT_COLLECTING): "support_collecting",
             int(IntakeStatus.APPROVED): "approved",
@@ -63,6 +94,8 @@ class IntakeDiscordHelper:
     def get_title_prefix_for_status(status: int) -> str | None:
         """根据状态获取审核帖标题前缀"""
         status_prefix_map = {
+            int(IntakeStatus.PENDING_EXECUTORS): "[待执行人确认]",
+            int(IntakeStatus.WITHDRAWN): "[已撤回]",
             int(IntakeStatus.PENDING_REVIEW): "[待审核]",
             int(IntakeStatus.SUPPORT_COLLECTING): "[已通过]",
             int(IntakeStatus.APPROVED): "[已发布]",
@@ -198,11 +231,24 @@ class IntakeDiscordHelper:
                 review_body=review_body,
                 extra_info=extra_info,
             )
+            # 正文太长时仍须展示完整分工和每一项回执。
+            if intake_dto.executors and intake_dto.status in (
+                IntakeStatus.PENDING_EXECUTORS,
+                IntakeStatus.PENDING_REVIEW,
+                IntakeStatus.MODIFICATION_REQUIRED,
+                IntakeStatus.WITHDRAWN,
+            ):
+                embed = IntakeEmbedBuilder.build_review_embed(intake_dto)
+                content = intake_dto.review_comment or None
+                if content and len(content) <= 1980:
+                    content = f"💬 **审核意见：** {content}"
+                if extra_note:
+                    embed.add_field(name="备注", value=extra_note[:1024], inline=False)
             await msg.edit(
                 content=content,
                 embed=embed,
                 view=view,
-                allowed_mentions=discord.AllowedMentions.none() if rejected_by_id else None,
+                allowed_mentions=discord.AllowedMentions.none(),
             )
 
             if notify_proposer and intake_dto.reviewer_id and intake_dto.reviewed_at:
@@ -253,15 +299,27 @@ class IntakeDiscordHelper:
         # 构建用于 intake_tags 的配置
         config = {
             "tags": self.bot.config.get("intake_tags", {}),
-            "status_tag_keys": self.bot.config.get("intake_status_tag_keys", []),
+            "status_tag_keys": [
+                *self.bot.config.get("intake_status_tag_keys", []),
+                "pending_executors",
+                "withdrawn",
+            ],
         }
 
-        new_tags = DiscordUtils.calculate_new_tags(
-            current_tags=thread.applied_tags,
-            forum_tags=forum.available_tags,
-            config=config,
-            target_tag_name=target_tag_name,
-        )
+        new_tags = None
+        if config["tags"].get(target_tag_name):
+            new_tags = DiscordUtils.calculate_new_tags(
+                current_tags=thread.applied_tags,
+                forum_tags=forum.available_tags,
+                config=config,
+                target_tag_name=target_tag_name,
+            )
+        elif intake_dto.status in (IntakeStatus.PENDING_EXECUTORS, IntakeStatus.WITHDRAWN):
+            # 旧部署可只用标题区分新状态，清掉先前的审核标签。
+            old_ids = {str(config["tags"].get(k)) for k in config["status_tag_keys"]}
+            keep = [t for t in thread.applied_tags if str(t.id) not in old_ids]
+            if len(keep) != len(thread.applied_tags) and (keep or not forum.flags.require_tag):
+                new_tags = keep
 
         edit_payload = {}
 

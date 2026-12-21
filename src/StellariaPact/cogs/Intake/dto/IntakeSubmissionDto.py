@@ -24,8 +24,9 @@ class IntakeSubmissionDto(BaseModel):
     implementation: str = Field(..., description="实施方案")
     """实施方案"""
 
-    executor: str = Field(..., max_length=100, description="执行人")
-    """执行人"""
+    user_ids: list[int] = Field(default_factory=list)
+    role_ids: list[int] = Field(default_factory=list)
+    executor_revision: int = 0
 
     is_special: bool = False
     """是否为特殊提案草案"""

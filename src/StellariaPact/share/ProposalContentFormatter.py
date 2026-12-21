@@ -70,6 +70,6 @@ class ProposalContentFormatter:
             f"📝 **提案原因**\n{intake.reason}\n\n"
             f"📋 **议案动议**\n{intake.motion}\n\n"
             f"🔧 **执行方案**\n{intake.implementation}\n\n"
-            f"👨‍💼 **议案执行人**\n{intake.executor}\n\n"
+            f"👨‍💼 **议案执行人**\n{intake.executor_progress}\n\n"
             "---"
         )

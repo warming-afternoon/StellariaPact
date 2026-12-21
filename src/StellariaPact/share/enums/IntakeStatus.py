@@ -18,3 +18,9 @@ class IntakeStatus(IntEnum):
 
     MODIFICATION_REQUIRED = 4
     """需修改"""
+
+    PENDING_EXECUTORS = 5
+    """待执行人确认"""
+
+    WITHDRAWN = 6
+    """已撤回（区别于审核否决）"""

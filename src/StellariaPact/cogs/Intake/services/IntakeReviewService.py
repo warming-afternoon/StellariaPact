@@ -7,6 +7,12 @@ from typing import TYPE_CHECKING
 
 import discord
 
+from StellariaPact.cogs.Intake.services.IntakeExecutors import (
+    assign_executors,
+    check_capacity,
+    executor_text,
+    intake_status,
+)
 from StellariaPact.cogs.Intake.views.IntakeEmbedBuilder import IntakeEmbedBuilder
 from StellariaPact.cogs.Intake.views.IntakeReviewView import IntakeReviewView
 from StellariaPact.cogs.Intake.views.IntakeSupportView import IntakeSupportView
@@ -190,6 +196,7 @@ class IntakeReviewService:
                 reviewer_id,
                 review_comment,
                 IntakeStatus.MODIFICATION_REQUIRED,
+                expected_current_status=[IntakeStatus.PENDING_REVIEW],
             )
             intake_dto = ProposalIntakeDto.model_validate(intake)
 
@@ -232,37 +239,29 @@ class IntakeReviewService:
         """提案人或管理组修改草案；DTO 提交者是实际修改人。"""
         StringUtils.validate_proposal_title(dto.title)
 
-        # 更新提案内容
         async with UnitOfWork(self.bot.db_handler) as uow:
-            intake = await uow.intake.get_intake_by_id(intake_id)
-            if not intake:
-                raise ValueError("未找到对应的草案。")
-
+            intake = await uow.intake.lock_for_edit(intake_id, dto.executor_revision)
             if intake.status not in (
-                IntakeStatus.PENDING_REVIEW, IntakeStatus.MODIFICATION_REQUIRED
+                IntakeStatus.PENDING_EXECUTORS,
+                IntakeStatus.PENDING_REVIEW,
+                IntakeStatus.MODIFICATION_REQUIRED,
             ):
                 raise BusinessRuleError("提案已进入其他阶段，无法继续修改。")
 
+            targets = await assign_executors(uow, dto, intake)
             intake.title = dto.title
             intake.reason = dto.reason
             intake.motion = dto.motion
             intake.implementation = dto.implementation
-            intake.executor = dto.executor
-
-            if intake.status == IntakeStatus.MODIFICATION_REQUIRED:
-                intake.status = IntakeStatus.PENDING_REVIEW
-
-            # 如果处于待审核状态被修改，重置全部管理员审核记录
-            if intake.status == IntakeStatus.PENDING_REVIEW:
-                intake.reviewer_id = None
-                intake.reviewed_at = None
-                intake.review_comment = None
-                intake.reviewer_id_2 = None
-                intake.reviewed_at_2 = None
-                intake.review_comment_2 = None
-                intake.reviewer_id_3 = None
-                intake.reviewed_at_3 = None
-                intake.review_comment_3 = None
+            intake.executor = executor_text(targets)
+            intake.executors = [x.model_dump() for x in targets]
+            intake.executor_revision += 1
+            intake.status = intake_status(targets)
+            # 正文修改后，原三人审核记录不能继续生效。
+            intake.reviewer_id = intake.reviewer_id_2 = intake.reviewer_id_3 = None
+            intake.reviewed_at = intake.reviewed_at_2 = intake.reviewed_at_3 = None
+            intake.review_comment = intake.review_comment_2 = intake.review_comment_3 = None
+            await check_capacity(uow, intake)
 
             await uow.intake.update_intake(intake)
 
@@ -283,15 +282,18 @@ class IntakeReviewService:
             await uow.commit()
 
         # 修改审核帖首楼内容并发送修改公示
-        view = IntakeReviewView(self.bot, intake_dto)
-        await self.discord_helper.update_review_thread_message(intake_dto, view=view)
+        intake_dto = await self.discord_helper.refresh_executors(intake_id)
 
         if intake_dto.review_thread_id:
             thread = await DiscordUtils.fetch_thread(self.bot, intake_dto.review_thread_id)
             if isinstance(thread, discord.Thread):
                 embed = discord.Embed(
                     title="📝 提案内容已更新",
-                    description="草案内容已修改，请管理组重新审核。",
+                    description=(
+                        "草案内容已修改，等待执行人确认。"
+                        if intake_dto.status == IntakeStatus.PENDING_EXECUTORS
+                        else "草案内容已修改，请管理组重新审核。"
+                    ),
                     color=discord.Color.blue(),
                 )
                 embed.add_field(
@@ -302,6 +304,4 @@ class IntakeReviewService:
                 embed.add_field(name="修改人", value=f"<@{dto.author_id}>", inline=False)
                 await thread.send(embed=embed)
 
-        # 修改审核帖标题和标签
-        await self.discord_helper.update_review_thread_tags(intake_dto)
         return intake_dto

@@ -1,10 +1,11 @@
 from datetime import datetime
 from typing import Optional
 
+from sqlalchemy import Column
 from sqlmodel import Field
 
 from StellariaPact.models.BaseModel import BaseModel
-from StellariaPact.share.database_types import UTCDateTime
+from StellariaPact.share.database_types import JSON_TYPE, UTCDateTime
 from StellariaPact.share.enums import IntakeStatus
 
 
@@ -33,10 +34,16 @@ class ProposalIntake(BaseModel, table=True):
     implementation: str = Field(description="执行方案")
     """执行方案"""
     executor: str = Field(description="执行人")
-    """执行人"""
+    """供公示、讨论等既有流程展示的文本，不能作为确认凭据。"""
+
+    executors: list[dict] | None = Field(default=None, sa_column=Column(JSON_TYPE, nullable=True))
+    """预审执行人快照。旧提案保留空值，不能从旧文本推断身份。"""
+
+    executor_revision: int = Field(default=0)
+    """编辑版本，旧面板不得为新内容确认。"""
 
     status: int = Field(default=IntakeStatus.PENDING_REVIEW, index=True)
-    """审核状态，0=待审核，1=批准，2=拒绝，3=需要修改"""
+    """审核状态，见 IntakeStatus。"""
 
     review_thread_id: Optional[int] = Field(default=None, description="审核贴ID")
     """审核贴ID"""

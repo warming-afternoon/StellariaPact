@@ -42,12 +42,6 @@ class IntakeEventListenerCog(commands.Cog):
                 ephemeral=True,
             )
             return
-        allowed, message = await self.intake_cog.logic.check_submission_limit(
-            interaction.guild_id or 0
-        )
-        if not allowed:
-            await interaction.response.send_message(message, ephemeral=True)
-            return
 
         draft = self.intake_cog.logic.get_draft(interaction.user.id)
         await interaction.response.send_modal(IntakeModal(draft))
@@ -78,7 +72,9 @@ class IntakeEventListenerCog(commands.Cog):
                 f"✅ 议案草稿 (ID: {intake_dto.id}) by {dto.author_id} "
                 "已成功提交至审核通道。"
             )
-            await interaction.followup.send("✅ 草案已提交", ephemeral=True)
+            status = self.intake_cog.logic.discord_helper.get_review_result_text(intake_dto.status)
+            url = f"https://discord.com/channels/{dto.guild_id}/{intake_dto.review_thread_id}"
+            await interaction.followup.send(f"✅ [草案已提交]({url}) · {status}", ephemeral=True)
         except BusinessRuleError as error:
             logger.info("提交草案被业务规则拒绝: %s", error)
             await interaction.followup.send(f"❌ {error}", ephemeral=True)
