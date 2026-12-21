@@ -7,7 +7,9 @@ import discord
 from StellariaPact.share.auth.RoleGuard import RoleGuard
 from StellariaPact.share.SafeDefer import safeDefer
 
+from . import ExecutorTargets
 from .dto.IntakeSubmissionDto import IntakeSubmissionDto
+from .views.IntakeDetailsView import DETAILS_PROMPT, IntakeDetailsView
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +22,7 @@ class IntakeModal(discord.ui.Modal, title="起草一份新的议案"):
     def __init__(self, draft: IntakeSubmissionDto | None = None, *, is_special: bool = False):
         super().__init__(title="起草一份特殊提案" if is_special else self.title)
         self.is_special = is_special
+        self.draft_category = draft.category if draft else None
 
         self.title_input = discord.ui.TextInput(
             label="标题",
@@ -84,11 +87,18 @@ class IntakeModal(discord.ui.Modal, title="起草一份新的议案"):
             motion=self.motion_input.value,
             implementation=self.implementation_input.value,
             executor=self.executor_input.value,
+            category=self.draft_category,
             is_special=self.is_special,
         )
 
-        await safeDefer(interaction, ephemeral=True)
-        interaction.client.dispatch("intake_submitted", interaction, dto)
+        # 表单已满 5 个输入框，分类和执行人在下一步的下拉框里选，选完再正式提交。
+        interaction.client.dispatch("intake_draft_updated", dto)
+        categories = ExecutorTargets.categories_from_config(
+            getattr(interaction.client, "config", None)
+        )
+        await interaction.response.send_message(
+            DETAILS_PROMPT, view=IntakeDetailsView(dto, categories), ephemeral=True
+        )
 
     async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
         logger.error(f"提案提交过程中发生错误 {interaction.user.id}: {error}")

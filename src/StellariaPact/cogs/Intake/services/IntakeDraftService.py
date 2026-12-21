@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING
 
 import discord
 
+from StellariaPact.cogs.Intake import ExecutorTargets
+from StellariaPact.cogs.Intake.views.ExecutorConfirmView import PANEL_MENTIONS, ExecutorConfirmView
 from StellariaPact.cogs.Intake.views.IntakeEmbedBuilder import IntakeEmbedBuilder
 from StellariaPact.cogs.Intake.views.IntakeReviewView import IntakeReviewView
 from StellariaPact.dto.ProposalIntakeDto import ProposalIntakeDto
@@ -153,6 +155,8 @@ class IntakeDraftService:
                         motion=dto.motion,
                         implementation=dto.implementation,
                         executor=dto.executor,
+                        category=dto.category,
+                        executor_targets=dto.executor_targets,
                         is_special=dto.is_special,
                         status=IntakeStatus.PENDING_REVIEW,
                         required_votes=20,
@@ -252,6 +256,18 @@ class IntakeDraftService:
                     "请联系管理员归档旧帖后重新提交。"
                 ) from e
             raise
+
+        # 执行人盖章面板（旧流程提交、没有名单的草案不发）
+        targets = ExecutorTargets.loads(intake_dto.executor_targets)
+        if targets is not None:
+            try:
+                await thread_with_message.thread.send(
+                    content=ExecutorTargets.panel_text(targets, intake_dto.author_id),
+                    view=ExecutorConfirmView(self.bot),
+                    allowed_mentions=PANEL_MENTIONS,
+                )
+            except discord.HTTPException as e:
+                logger.error(f"发送执行人盖章面板失败 (Intake ID: {intake_dto.id}): {e}")
 
         # 回写 review_thread_id
         assert intake_dto.id is not None

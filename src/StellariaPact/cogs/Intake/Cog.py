@@ -8,6 +8,7 @@ from discord import Interaction, app_commands
 from discord.ext import commands
 
 from StellariaPact.cogs.Intake.listeners.IntakeEventListener import IntakeEventListenerCog
+from StellariaPact.cogs.Intake.views.ExecutorConfirmView import ExecutorConfirmView
 from StellariaPact.cogs.Intake.views.IntakeEditReviewModal import IntakeEditReviewModal
 from StellariaPact.cogs.Intake.views.IntakeReviewModal import IntakeReviewModal
 from StellariaPact.cogs.Intake.views.IntakeReviewView import IntakeReviewView
@@ -43,6 +44,7 @@ class IntakeCog(
         bot.add_view(IntakeSubmissionView())
         bot.add_view(IntakeReviewView(bot))
         bot.add_view(IntakeSupportView(bot))
+        bot.add_view(ExecutorConfirmView(bot))
 
     def cog_unload(self):
         """当 Cog 被卸载时停止定时任务"""

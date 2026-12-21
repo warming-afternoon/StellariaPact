@@ -27,5 +27,11 @@ class IntakeSubmissionDto(BaseModel):
     executor: str = Field(..., max_length=100, description="执行人")
     """执行人"""
 
+    category: str | None = None
+    """提案分类"""
+
+    executor_targets: str | None = None
+    """执行人盖章名单（JSON）"""
+
     is_special: bool = False
     """是否为特殊提案草案"""

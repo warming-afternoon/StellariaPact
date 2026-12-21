@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 import discord
 from discord.ui import Button, View
 
+from StellariaPact.cogs.Intake import ExecutorTargets
 from StellariaPact.cogs.Intake.views.IntakeEditModal import IntakeEditModal
 from StellariaPact.cogs.Intake.views.IntakeReviewModal import IntakeReviewModal
 from StellariaPact.dto.ProposalIntakeDto import ProposalIntakeDto
@@ -156,6 +157,14 @@ class IntakeReviewView(View):
                     if intake.status != IntakeStatus.PENDING_REVIEW:
                         await interaction.response.send_message(
                             "❌ 草案已不处于待审核状态。", ephemeral=True
+                        )
+                        return
+                    if not ExecutorTargets.all_confirmed(
+                        ExecutorTargets.loads(intake.executor_targets)
+                    ):
+                        await interaction.response.send_message(
+                            "❌ 执行人还没有全部确认（见帖内「执行人盖章」面板），暂时不能批准。",
+                            ephemeral=True,
                         )
                         return
                     if interaction.user.id in (

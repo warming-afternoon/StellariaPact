@@ -1,6 +1,7 @@
 from datetime import datetime
 from typing import Optional
 
+from sqlalchemy import Text
 from sqlmodel import Field
 
 from StellariaPact.models.BaseModel import BaseModel
@@ -34,6 +35,12 @@ class ProposalIntake(BaseModel, table=True):
     """执行方案"""
     executor: str = Field(description="执行人")
     """执行人"""
+    category: Optional[str] = Field(default=None, description="提案分类")
+    """提案分类（旧草案为空）"""
+    executor_targets: Optional[str] = Field(
+        default=None, sa_type=Text, description="执行人盖章名单（JSON）"
+    )
+    """执行人盖章名单（JSON，见 cogs/Intake/ExecutorTargets.py；旧草案为空，不需盖章）"""
 
     status: int = Field(default=IntakeStatus.PENDING_REVIEW, index=True)
     """审核状态，0=待审核，1=批准，2=拒绝，3=需要修改"""

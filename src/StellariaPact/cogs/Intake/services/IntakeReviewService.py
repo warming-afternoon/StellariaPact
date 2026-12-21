@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 import discord
 
+from StellariaPact.cogs.Intake import ExecutorTargets
 from StellariaPact.cogs.Intake.views.IntakeEmbedBuilder import IntakeEmbedBuilder
 from StellariaPact.cogs.Intake.views.IntakeReviewView import IntakeReviewView
 from StellariaPact.cogs.Intake.views.IntakeSupportView import IntakeSupportView
@@ -41,6 +42,11 @@ class IntakeReviewService:
     ) -> tuple[ProposalIntakeDto, bool]:
         """记录三位不同管理的批准，只有第三票启动支持票收集。"""
         async with UnitOfWork(self.bot.db_handler) as uow:
+            current = await uow.intake.get_intake_by_review_thread_id(thread_id)
+            if current and not ExecutorTargets.all_confirmed(
+                ExecutorTargets.loads(current.executor_targets)
+            ):
+                raise BusinessRuleError("执行人还没有全部确认，暂时不能批准。请等待执行人盖章。")
             intake, count = await uow.intake.record_approval(
                 thread_id, reviewer_id, review_comment,
             )

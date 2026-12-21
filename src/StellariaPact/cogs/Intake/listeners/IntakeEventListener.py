@@ -53,6 +53,11 @@ class IntakeEventListenerCog(commands.Cog):
         await interaction.response.send_modal(IntakeModal(draft))
 
     @commands.Cog.listener()
+    async def on_intake_draft_updated(self, dto: IntakeSubmissionDto):
+        """表单填完、还没选分类和执行人时先存草稿，第二步超时或取消也不丢内容。"""
+        self.intake_cog.logic.save_draft(dto.author_id, dto)
+
+    @commands.Cog.listener()
     async def on_intake_submitted(
         self,
         interaction: discord.Interaction,
