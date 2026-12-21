@@ -7,6 +7,7 @@ import discord
 from discord.ui import Modal, TextInput
 
 from StellariaPact.cogs.Intake.dto.IntakeSubmissionDto import IntakeSubmissionDto
+from StellariaPact.cogs.Intake.views.ExecutorPicker import show_executor_picker
 from StellariaPact.share.SafeDefer import safeDefer
 
 if TYPE_CHECKING:
@@ -24,7 +25,7 @@ class IntakeEditModal(Modal):
     def __init__(self, bot: "StellariaPactBot", intake: "ProposalIntakeDto"):
         super().__init__(title="修改议案草案")
         self.bot = bot
-        self.intake_id = intake.id
+        self.intake = intake
 
         self.title_input = TextInput(
             label="标题", default=intake.title, max_length=100, required=True
@@ -50,19 +51,14 @@ class IntakeEditModal(Modal):
             max_length=1000,
             required=True,
         )
-        self.executor_input = TextInput(
-            label="执行人", default=intake.executor, max_length=100, required=True
-        )
 
         self.add_item(self.title_input)
         self.add_item(self.reason_input)
         self.add_item(self.motion_input)
         self.add_item(self.implementation_input)
-        self.add_item(self.executor_input)
 
     async def on_submit(self, interaction: discord.Interaction):
-        await safeDefer(interaction, ephemeral=True)
-        # 组装 DTO
+        targets = self.intake.executors or []
         dto = IntakeSubmissionDto(
             author_id=interaction.user.id,
             guild_id=interaction.guild_id or 0,
@@ -70,11 +66,12 @@ class IntakeEditModal(Modal):
             reason=self.reason_input.value,
             motion=self.motion_input.value,
             implementation=self.implementation_input.value,
-            executor=self.executor_input.value,
+            user_ids=[x.target_id for x in targets if x.kind == "user"],
+            role_ids=[x.target_id for x in targets if x.kind == "role"],
+            is_special=self.intake.is_special,
+            executor_revision=self.intake.executor_revision,
         )
-
-        # 触发修改事件
-        self.bot.dispatch("intake_edited", interaction, self.intake_id, dto)
+        await show_executor_picker(interaction, dto, self.intake.id)
 
     async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
         logger.error(f"提案修改过程中发生错误 {interaction.user.id}: {error}")

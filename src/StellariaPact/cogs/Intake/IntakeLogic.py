@@ -49,10 +49,6 @@ class IntakeLogic:
         """成功提交后清除草稿。"""
         return self.draft_service.clear_draft(user_id)
 
-    async def check_submission_limit(self, guild_id: int):
-        """检查当前讨论中的提案是否达到上限。"""
-        return await self.draft_service.check_submission_limit(guild_id)
-
     async def is_submission_restricted(self, user_id: int) -> bool:
         """检查用户是否受到全局提案违规处罚。"""
         async with UnitOfWork(self.bot.db_handler) as uow:

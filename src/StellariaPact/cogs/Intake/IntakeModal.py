@@ -4,6 +4,7 @@ import logging
 
 import discord
 
+from StellariaPact.cogs.Intake.views.ExecutorPicker import show_executor_picker
 from StellariaPact.share.auth.RoleGuard import RoleGuard
 from StellariaPact.share.SafeDefer import safeDefer
 
@@ -20,6 +21,7 @@ class IntakeModal(discord.ui.Modal, title="起草一份新的议案"):
     def __init__(self, draft: IntakeSubmissionDto | None = None, *, is_special: bool = False):
         super().__init__(title="起草一份特殊提案" if is_special else self.title)
         self.is_special = is_special
+        self.draft = draft
 
         self.title_input = discord.ui.TextInput(
             label="标题",
@@ -53,20 +55,11 @@ class IntakeModal(discord.ui.Modal, title="起草一份新的议案"):
             required=True,
             default=draft.implementation if draft else None,
         )
-        self.executor_input = discord.ui.TextInput(
-            label="执行人",
-            placeholder="请指出该议案的主要执行负责人或团队。",
-            style=discord.TextStyle.short,
-            max_length=100,
-            required=True,
-            default=draft.executor if draft else None,
-        )
 
         self.add_item(self.title_input)
         self.add_item(self.reason_input)
         self.add_item(self.motion_input)
         self.add_item(self.implementation_input)
-        self.add_item(self.executor_input)
 
     async def on_submit(self, interaction: discord.Interaction):
         """
@@ -83,12 +76,12 @@ class IntakeModal(discord.ui.Modal, title="起草一份新的议案"):
             reason=self.reason_input.value,
             motion=self.motion_input.value,
             implementation=self.implementation_input.value,
-            executor=self.executor_input.value,
+            user_ids=self.draft.user_ids if self.draft else [],
+            role_ids=self.draft.role_ids if self.draft else [],
             is_special=self.is_special,
         )
 
-        await safeDefer(interaction, ephemeral=True)
-        interaction.client.dispatch("intake_submitted", interaction, dto)
+        await show_executor_picker(interaction, dto)
 
     async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
         logger.error(f"提案提交过程中发生错误 {interaction.user.id}: {error}")

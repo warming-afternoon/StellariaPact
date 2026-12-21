@@ -5,13 +5,51 @@ from sqlalchemy import or_, update
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from StellariaPact.models import ProposalIntake
+from StellariaPact.models import IntakeDepartment, ProposalIntake
+from StellariaPact.share.BusinessRuleError import BusinessRuleError
 from StellariaPact.share.enums import IntakeStatus
 
 
 class IntakeRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
+
+    async def departments(self, guild_id: int) -> Sequence[IntakeDepartment]:
+        result = await self.session.exec(
+            select(IntakeDepartment)
+            .where(IntakeDepartment.guild_id == guild_id)
+            .order_by(IntakeDepartment.id)
+        )
+        return result.all()
+
+    async def lock_for_edit(self, intake_id: int, revision: int) -> ProposalIntake:
+        # SQLite 的 SELECT FOR UPDATE 不加行锁。先写后读，串行化同帖的并发确认和修改。
+        result = await self.session.execute(
+            update(ProposalIntake)
+            .where(
+                ProposalIntake.id == intake_id,
+                ProposalIntake.executor_revision == revision,
+            )
+            .values(status=ProposalIntake.status)
+            .execution_options(synchronize_session=False)
+        )
+        if not result.rowcount:
+            raise BusinessRuleError("草案已更新，请从原帖重新打开面板。")
+        intake = await self.get_intake_by_id(intake_id)
+        if not intake:
+            raise BusinessRuleError("未找到对应的草案。")
+        await self.session.refresh(intake)
+        return intake
+
+    async def has_waiting_intake(self, intake: ProposalIntake) -> bool:
+        query = select(ProposalIntake.id).where(
+            ProposalIntake.guild_id == intake.guild_id,
+            ProposalIntake.author_id == intake.author_id,
+            ProposalIntake.status == IntakeStatus.PENDING_EXECUTORS,
+            ProposalIntake.is_special == False,  # noqa: E712
+            ProposalIntake.id != intake.id,
+        )
+        return (await self.session.exec(query.limit(1))).first() is not None
 
     async def create_intake(self, intake: ProposalIntake) -> ProposalIntake:
         self.session.add(intake)

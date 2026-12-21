@@ -1,5 +1,6 @@
 from datetime import datetime
 
+from StellariaPact.dto.IntakeExecutor import IntakeExecutor
 from StellariaPact.share.BaseDto import BaseDto
 from StellariaPact.share.enums import IntakeStatus
 
@@ -33,11 +34,14 @@ class ProposalIntakeDto(BaseDto):
     executor: str
     """执行人"""
 
+    executors: list[IntakeExecutor] | None = None
+    executor_revision: int = 0
+
     is_special: bool = False
     """是否为特殊提案草案"""
 
     status: IntakeStatus
-    """审核状态，0=待审核，1=支持票收集中，2=已发布，3=已拒绝，4=需要修改"""
+    """审核状态，见 IntakeStatus。"""
 
     review_thread_id: int | None
     """审核贴ID"""
@@ -77,6 +81,14 @@ class ProposalIntakeDto(BaseDto):
 
     review_comment_3: str | None = None
     """第三位审核意见"""
+
+    @property
+    def executor_progress(self) -> str:
+        if not self.executors:
+            return self.executor
+        completed = sum(bool(x.confirmed_by) for x in self.executors)
+        rows = [f"已确认 {completed}/{len(self.executors)}"]
+        return "\n".join(rows + [x.display() for x in self.executors])
 
     @property
     def review_count(self) -> int:

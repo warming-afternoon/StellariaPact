@@ -29,6 +29,8 @@ class IntakeEmbedBuilder:
     def _get_review_color(status: int) -> discord.Color:
         """根据状态获取对应的颜色"""
         status_map = {
+            IntakeStatus.PENDING_EXECUTORS: discord.Color.blurple(),
+            IntakeStatus.WITHDRAWN: discord.Color.light_gray(),
             IntakeStatus.PENDING_REVIEW: discord.Color.yellow(),
             IntakeStatus.SUPPORT_COLLECTING: discord.Color.green(),
             IntakeStatus.APPROVED: discord.Color.dark_green(),
@@ -41,6 +43,8 @@ class IntakeEmbedBuilder:
     def _get_review_status_text(status: int) -> str:
         """根据状态获取对应的状态文本"""
         status_map = {
+            IntakeStatus.PENDING_EXECUTORS: "⏳ 待执行人确认",
+            IntakeStatus.WITHDRAWN: "⚪ 已撤回",
             IntakeStatus.PENDING_REVIEW: "🔵 待审核",
             IntakeStatus.SUPPORT_COLLECTING: "🟢 审核通过",
             IntakeStatus.APPROVED: "✅ 已立案",
@@ -70,7 +74,7 @@ class IntakeEmbedBuilder:
         embed.add_field(name="原因", value=intake.reason, inline=False)
         embed.add_field(name="动议", value=intake.motion, inline=False)
         embed.add_field(name="方案", value=intake.implementation, inline=False)
-        embed.add_field(name="执行人", value=intake.executor, inline=False)
+        embed.add_field(name="执行人", value=intake.executor_progress, inline=False)
         embed.set_footer(text="最后更新于")
         embed.timestamp = discord.utils.utcnow()
         return embed
