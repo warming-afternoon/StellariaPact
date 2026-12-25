@@ -24,6 +24,9 @@ class IntakeSubmissionDto(BaseModel):
     implementation: str = Field(..., description="实施方案")
     """实施方案"""
 
+    category: str | None = None
+    """提案分类"""
+
     user_ids: list[int] = Field(default_factory=list)
     role_ids: list[int] = Field(default_factory=list)
     executor_revision: int = 0

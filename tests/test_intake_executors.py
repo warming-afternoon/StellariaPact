@@ -328,8 +328,8 @@ async def test_slow_display_update_cannot_overwrite_last_confirmation(bot):
 async def test_picker_routes_new_and_edit_to_different_events(bot):
     async with UnitOfWork(bot.db_handler) as uow:
         departments = await uow.intake.departments(7)
-        new = ExecutorPicker(draft(), departments)
-        edit_view = ExecutorPicker(draft(), departments, intake_id=99)
+        new = ExecutorPicker(draft(category="活动和赛事"), departments)
+        edit_view = ExecutorPicker(draft(category="活动和赛事"), departments, intake_id=99)
     for view, event in [(new, "intake_submitted"), (edit_view, "intake_edited")]:
         interaction = MagicMock(user=SimpleNamespace(id=10), guild_id=7)
         interaction.response = AsyncMock()

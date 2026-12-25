@@ -76,6 +76,7 @@ class IntakeModal(discord.ui.Modal, title="起草一份新的议案"):
             reason=self.reason_input.value,
             motion=self.motion_input.value,
             implementation=self.implementation_input.value,
+            category=self.draft.category if self.draft else None,
             user_ids=self.draft.user_ids if self.draft else [],
             role_ids=self.draft.role_ids if self.draft else [],
             is_special=self.is_special,

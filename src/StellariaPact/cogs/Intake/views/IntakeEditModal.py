@@ -66,6 +66,7 @@ class IntakeEditModal(Modal):
             reason=self.reason_input.value,
             motion=self.motion_input.value,
             implementation=self.implementation_input.value,
+            category=self.intake.category,
             user_ids=[x.target_id for x in targets if x.kind == "user"],
             role_ids=[x.target_id for x in targets if x.kind == "role"],
             is_special=self.intake.is_special,

@@ -16,6 +16,14 @@ StellariaPact 提供了从提案发起、讨论、执行到异议处理的全生
 
 权限配置位于 `config.json` 文件中
 
+### 提案分类
+
+提交或修改草案时，在选择执行人的面板里还要选一个**提案分类**（必选）。分类显示在审核帖首楼。
+
+- 分类列表在 `config.json` 顶层 `intake_categories` 修改，最多 25 个；不写时用默认六类（见 `config.json.example`）。
+- 升级前提交的旧草案没有分类，首楼不显示；修改时需要补选。
+- 需要运行数据库迁移 `d8f0a2c4e6b8`（`proposal_intake` 加 `category` 列）。
+
 ### 提案规则链接
 
 在 `config.json` 顶层设置 `proposal_rules_url`，可修改讨论帖首楼末尾的“提案规则”链接：

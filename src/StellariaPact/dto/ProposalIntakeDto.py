@@ -34,6 +34,9 @@ class ProposalIntakeDto(BaseDto):
     executor: str
     """执行人"""
 
+    category: str | None = None
+    """提案分类；旧草案为空"""
+
     executors: list[IntakeExecutor] | None = None
     executor_revision: int = 0
 

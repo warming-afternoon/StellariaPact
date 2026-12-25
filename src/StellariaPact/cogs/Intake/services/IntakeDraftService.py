@@ -102,6 +102,7 @@ class IntakeDraftService:
                         reason=dto.reason,
                         motion=dto.motion,
                         implementation=dto.implementation,
+                        category=dto.category,
                         executor=executor_text(targets),
                         executors=[x.model_dump() for x in targets],
                         is_special=dto.is_special,

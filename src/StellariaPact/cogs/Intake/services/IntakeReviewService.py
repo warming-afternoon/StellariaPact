@@ -253,6 +253,8 @@ class IntakeReviewService:
             intake.reason = dto.reason
             intake.motion = dto.motion
             intake.implementation = dto.implementation
+            if dto.category:
+                intake.category = dto.category
             intake.executor = executor_text(targets)
             intake.executors = [x.model_dump() for x in targets]
             intake.executor_revision += 1

@@ -1,5 +1,13 @@
 {
   "proposal_rules_url": "https://discord.com/channels/1134557553011998840/1554736946780049450",
+  "intake_categories": [
+    "bot 和工具功能",
+    "社区规则、处罚标准、制度",
+    "频道、版面、身份组调整",
+    "活动和赛事",
+    "创作资源、教程、索引",
+    "其他运营事务"
+  ],
   "guild_id": null,
   "channels": {
     "discussion": null,

@@ -33,6 +33,8 @@ class ProposalIntake(BaseModel, table=True):
     """议案动议"""
     implementation: str = Field(description="执行方案")
     """执行方案"""
+    category: Optional[str] = Field(default=None, description="提案分类")
+    """提案分类；旧草案为空。"""
     executor: str = Field(description="执行人")
     """供公示、讨论等既有流程展示的文本，不能作为确认凭据。"""
 

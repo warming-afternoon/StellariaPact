@@ -3,6 +3,10 @@ from __future__ import annotations
 import discord
 
 from StellariaPact.cogs.Intake.dto.IntakeSubmissionDto import IntakeSubmissionDto
+from StellariaPact.cogs.Intake.IntakeCategories import (
+    DEFAULT_CATEGORIES,
+    categories_from_config,
+)
 from StellariaPact.share.auth.RoleGuard import RoleGuard
 from StellariaPact.share.UnitOfWork import UnitOfWork
 
@@ -10,9 +14,18 @@ from StellariaPact.share.UnitOfWork import UnitOfWork
 class ExecutorPicker(discord.ui.View):
     """提交前的私有选择面板。文本表单和执行目标一起提交，避免产生空白预审帖。"""
 
-    def __init__(self, dto: IntakeSubmissionDto, departments, intake_id: int | None = None):
+    def __init__(
+        self,
+        dto: IntakeSubmissionDto,
+        departments,
+        intake_id: int | None = None,
+        categories: list[str] | None = None,
+    ):
         super().__init__(timeout=900)
         self.dto = dto
+        categories = categories or list(DEFAULT_CATEGORIES)
+        if dto.category not in categories:
+            dto.category = None
         self.intake_id = intake_id
         self.sent = False
         self.user_picker = discord.ui.UserSelect(
@@ -43,6 +56,18 @@ class ExecutorPicker(discord.ui.View):
             )
             self.role_picker.callback = self.pick_roles
             self.add_item(self.role_picker)
+        self.category_picker = discord.ui.Select(
+            placeholder="选择提案分类（必选）",
+            min_values=1,
+            max_values=1,
+            row=2,
+            options=[
+                discord.SelectOption(label=c, value=c, default=c == dto.category)
+                for c in categories
+            ],
+        )
+        self.category_picker.callback = self.pick_category
+        self.add_item(self.category_picker)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if (
@@ -68,8 +93,15 @@ class ExecutorPicker(discord.ui.View):
         self.dto.role_ids = [int(v) for v in self.role_picker.values]
         await interaction.response.defer()
 
-    @discord.ui.button(label="确认提交", style=discord.ButtonStyle.primary, row=2)
+    async def pick_category(self, interaction: discord.Interaction):
+        self.dto.category = self.category_picker.values[0] if self.category_picker.values else None
+        await interaction.response.defer()
+
+    @discord.ui.button(label="确认提交", style=discord.ButtonStyle.primary, row=3)
     async def submit(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not self.dto.category:
+            await interaction.response.send_message("请选择提案分类。", ephemeral=True)
+            return
         if not self.dto.user_ids and not self.dto.role_ids:
             await interaction.response.send_message(
                 "请至少选择一名成员或一个部门。", ephemeral=True
@@ -110,7 +142,7 @@ class ExecutorPicker(discord.ui.View):
         else:
             interaction.client.dispatch("intake_edited", interaction, self.intake_id, self.dto)
 
-    @discord.ui.button(label="取消", row=2)
+    @discord.ui.button(label="取消", row=3)
     async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.sent = True
         self.stop()
@@ -130,10 +162,16 @@ async def show_executor_picker(
             and interaction.guild.get_role(d.role_id)
             and interaction.guild.get_role(d.confirm_role_id)
         ]
-        view = ExecutorPicker(dto, valid, intake_id)
+        view = ExecutorPicker(
+            dto,
+            valid,
+            intake_id,
+            categories_from_config(getattr(interaction.client, "config", None)),
+        )
     warning = "有原执行部门已失效，请核对分工后重新选择。\n" if view.missing else ""
     await interaction.followup.send(
-        f"{warning}请选择成员或部门，可同时选择。提案人选择本人即确认个人分工。"
+        f"{warning}请选择提案分类，以及成员或部门（可同时选择）。"
+        "提案人选择本人即确认个人分工。"
         "部门须由有权代表该部门的人另行确认。",
         view=view,
         ephemeral=True,
